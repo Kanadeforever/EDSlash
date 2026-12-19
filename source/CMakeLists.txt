@@ -1,8 +1,14 @@
 cmake_minimum_required(VERSION 3.21)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
-project(EDSlash VERSION 0.2.0 LANGUAGES C CXX)
-# 关于页读取项目唯一版本定义，不另抄一份版本号。
-add_compile_definitions(EDSLASH_VERSION=\"${PROJECT_VERSION}\")
+# 版本文件包含玩家看到的完整版本。CMake 的项目版本只接受数字部分。
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/version.txt")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/version.txt" EDSLASH_RELEASE_VERSION)
+string(STRIP "${EDSLASH_RELEASE_VERSION}" EDSLASH_RELEASE_VERSION)
+if(NOT EDSLASH_RELEASE_VERSION MATCHES "^([0-9]+[.][0-9]+[.][0-9]+)-beta$")
+    message(FATAL_ERROR "version.txt 中的 Beta 版本必须采用 x.x.x-beta 格式。")
+endif()
+project(EDSlash VERSION "${CMAKE_MATCH_1}" LANGUAGES C CXX)
+add_compile_definitions(EDSLASH_VERSION=\"${EDSLASH_RELEASE_VERSION}\")
 # 生产单元与SDL使用同一32位Windows工具链，避免架构和运行库混用。
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 4 OR NOT CMAKE_C_COMPILER_ID STREQUAL "MSVC")
     message(FATAL_ERROR "EDSlash需要32位MSVC工具链；安装桌面C++、x86工具和Windows SDK。")

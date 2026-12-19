@@ -22,6 +22,7 @@ jobs:
     timeout-minutes: 90
     outputs:
       package_sha256: ${{ steps.package.outputs.sha256 }}
+      version: ${{ steps.build-plugin.outputs.version }}
     defaults:
       run:
         shell: pwsh
@@ -61,7 +62,13 @@ jobs:
           "UPX_BIN=$upx" >> $env:GITHUB_ENV
 
       - name: 调用统一构建与全部离线验证
-        run: python source/tools/build.py
+        id: build-plugin
+        run: |
+          python source/tools/build.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # 使用已核对实际 ASI 的报告版本，供发布任务生成标题。
+          $report = Get-Content -LiteralPath 'release/统一构建验证.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+          "version=$($report.版本)" >> $env:GITHUB_OUTPUT
 
       - name: 验证临时目录路径、许可原件与发行包拒绝规则
         run: python source/tools/test_package_release.py
@@ -122,6 +129,7 @@ jobs:
         uses: actions/github-script@v9
         env:
           EXPECTED_SHA256: ${{ needs.build.outputs.package_sha256 }}
+          EDSLASH_RELEASE_VERSION: ${{ needs.build.outputs.version }}
         with:
           script: |
             const fs = require('fs');
@@ -129,6 +137,11 @@ jobs:
             const repo = context.repo;
             const tag = 'dev-auto';
             const name = 'EDSlash-dev-auto.zip';
+            const version = process.env.EDSLASH_RELEASE_VERSION;
+            if (!/^[0-9]+\.[0-9]+\.[0-9]+-beta$/.test(version)) {
+              throw new Error('构建报告缺少有效的 Beta 版本号');
+            }
+            const releaseName = `EDSlash ${version}（自动构建）`;
             // 先检查跨任务传递的文件，任何缺失或损坏都在改写公开标签之前失败。
             const data = fs.readFileSync(`package/${name}`);
             const actual = crypto.createHash('sha256').update(data).digest('hex');
@@ -157,6 +170,7 @@ jobs:
             const homepage = `${context.serverUrl}/${repo.owner}/${repo.repo}`;
             const body = [
               introduction, '', '---', '',
+              `版本：${version}`, '',
               `提交：[${context.sha.slice(0, 7)}](${homepage}/commit/${context.sha}) · [构建记录](${run})`, '',
               '更新：', '', updates.join('  \n')
             ].join('\n');
@@ -172,14 +186,14 @@ jobs:
             try {
               release = (await github.rest.repos.getReleaseByTag({ ...repo, tag })).data;
               release = (await github.rest.repos.updateRelease({
-                ...repo, release_id: release.id, name: 'dev-auto 开发版（自动构建）',
+                ...repo, release_id: release.id, name: releaseName,
                 body, prerelease: true, draft: false, target_commitish: context.sha
               })).data;
             } catch (error) {
               if (error.status !== 404) throw error;
               release = (await github.rest.repos.createRelease({
                 ...repo, tag_name: tag, target_commitish: context.sha,
-                name: 'dev-auto 开发版（自动构建）', body, prerelease: true
+                name: releaseName, body, prerelease: true
               })).data;
             }
             // 开发版资产只有正式ZIP；重跑时清除旧资产，也不留下debug或额外校验附件。

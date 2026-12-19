@@ -8,6 +8,10 @@ from controller.verify_profiles import PE
 
 def verify(asi, config):
     pe = PE(asi)
+    # 报告使用游戏内应显示的版本，验证链接件包含它，避免混入旧版 ASI。
+    version = (Path(__file__).resolve().parents[1] / "version.txt").read_text(encoding="utf-8").strip()
+    if not version or version.encode("ascii") + b"\0" not in pe.data:
+        raise RuntimeError(f"ASI未嵌入当前发行版本：{version}")
     if pe.machine != 0x14C or not struct.unpack_from("<H", pe.data, pe.pe + 22)[0] & 0x2000:
         raise RuntimeError("产物不是Win32/i386 DLL。")
     if not struct.unpack_from("<I", pe.data, pe.opt + 16)[0]:
@@ -39,7 +43,7 @@ def verify(asi, config):
     if parsed.get("meta", {}).get("schema") != 1 or "bindings" in parsed.get("controller", {}):
         raise RuntimeError("模板schema错误或仍内置个人技能绑定；技能默认由缺省独立文件表示。")
     print("统一PE32、唯一导出、重定位、静态SDL依赖与TOML标准解析检查通过。")
-    return {"版本": "0.2.0", "SDL源码版本": "3.4.16", "ASI_SHA256": hashlib.sha256(pe.data).hexdigest(),
+    return {"版本": version, "SDL源码版本": "3.4.16", "ASI_SHA256": hashlib.sha256(pe.data).hexdigest(),
             "ASI字节数": len(pe.data), "导入库": imports, "导出": exports, "重定位": True,
             "配置格式": "UTF-8无BOM＋CRLF", "外置SDL3.dll": False}
 
