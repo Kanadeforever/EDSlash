@@ -66,7 +66,7 @@ jobs:
         run: |
           python source/tools/build.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # 使用已核对实际 ASI 的报告版本，供发布任务生成标题。
+          # 使用已核对实际 ASI 的报告版本，供发布任务显示在发行正文中。
           $report = Get-Content -LiteralPath 'release/统一构建验证.json' -Raw -Encoding UTF8 | ConvertFrom-Json
           "version=$($report.版本)" >> $env:GITHUB_OUTPUT
 
@@ -141,7 +141,7 @@ jobs:
             if (!/^[0-9]+\.[0-9]+\.[0-9]+-beta$/.test(version)) {
               throw new Error('构建报告缺少有效的 Beta 版本号');
             }
-            const releaseName = `EDSlash ${version}（自动构建）`;
+            const releaseName = 'dev-auto 开发版（自动构建）';
             // 先检查跨任务传递的文件，任何缺失或损坏都在改写公开标签之前失败。
             const data = fs.readFileSync(`package/${name}`);
             const actual = crypto.createHash('sha256').update(data).digest('hex');
