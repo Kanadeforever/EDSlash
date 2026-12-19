@@ -19,6 +19,8 @@ void Target_SampleInput(void);
 void Target_Update(void *role);
 uint32_t Target_Handle(void);
 WorldPoint Target_Point(void *role,bool directional);
+/* 生成沿角色当前朝向的近战续招点，保留已有的摇杆方向记录。 */
+WorldPoint Target_FacingPoint(void *role);
 bool Target_IsDirectional(int method);
 void Target_RecordRuntime(void *runtime);
 /* 当前动作收尾时清锁，保留原版已接受的下一招。 */

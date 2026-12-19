@@ -450,19 +450,29 @@ void Combat_Update(void *role)
             Log_Write(ControllerText_Combat_StageWaitLog,combat.selection,(int)state,combat.history.last_method,
                 tick()-combat.history.start_tick);
         if (combat.history.count && combat.history.ended && state!=SKILL_WAITING && state!=SKILL_DIRECTION) {
-            /* 原解析失败且历史已有结束标记时清历史，再让缓冲按起手解析；
-             * 不能让旧序列持续阻止其它快捷技能。 */
+            /* 长按 Y 在收招后自动接下一格时，用空历史立即解析起手。
+             * 手动点按产生的缓冲仍按原来的周期重试，提交前仍检查原生资格。 */
             Log_Write(ControllerText_Combat_ClearEndedHistoryAndRetryLog,combat.selection,combat.history.count);
             memset(&combat.history,0,sizeof combat.history);
+            parsed=!edge && repeat && combat.source==ACTION_COMBO &&
+                resolve_request(role,combat.selection,&point,&combat.history,false,&resolved);
         }
-        if (!combat.retries) {combat.pending=false;Log_Write(ControllerText_Combat_UnresolvedActionDiscardedLog,combat.selection);}
-        return;
+        if (!parsed) {
+            if (!combat.retries) {combat.pending=false;Log_Write(ControllerText_Combat_UnresolvedActionDiscardedLog,combat.selection);}
+            return;
+        }
     }
-    if (Target_Rebuilt() && !combat.point_request && Target_IsDirectional(resolved.method)) {
-        point=Target_Point(role,true);
-        /* 方向门也要使用最终发射方向，不能用黏住目标的坐标通过资格后再偷偷换方向。 */
-        if (!resolve_request(role,combat.selection,&point,&combat.history,
-            combat.source==ACTION_SKILL || combat.source==ACTION_THROW || combat.source==ACTION_ULTIMATE,&resolved)) return;
+    if (Target_Rebuilt() && !combat.point_request) {
+        bool directional=Target_IsDirectional(resolved.method);
+        bool follow_facing=!active && !edge && held && right && combat.source==ACTION_COMBO &&
+            !combat.target && g_intent.lx==0 && g_intent.ly==0;
+        if (directional || follow_facing) {
+            /* 收招脱锁后，摇杆回中的近战续招沿角色实际朝向。
+             * 定向技能继续用玩家保存的方向，两种落点都重新检查原生方向条件。 */
+            point=directional ? Target_Point(role,true):Target_FacingPoint(role);
+            if (!resolve_request(role,combat.selection,&point,&combat.history,
+                combat.source==ACTION_SKILL || combat.source==ACTION_THROW || combat.source==ACTION_ULTIMATE,&resolved)) return;
+        }
     } else if (!Target_Rebuilt() && !combat.target && !combat.point_request && resolved.method<10000) {
         void *method=(void *)(uintptr_t)((This1)g_profile->lookup)((void *)g_profile->methods,NULL,resolved.method);
         if (Memory_Readable(method,0x7A) && (int)Read32(method,0x76)>0 && g_profile->native_target_get) {

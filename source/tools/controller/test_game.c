@@ -630,18 +630,17 @@ static void chain_regression(bool expansion)
     Game_Update();CHECK(arg1==1001 && last_policy==0);
     g_intent.held=KEY(PAD_Y);Game_Update();CHECK(arg1==1002 && last_policy==1);
 
-    /* 一组混合左右普通动作的右手预设连续推进；允许原版历史重置后的一个重试帧，不允许等超时。 */
+    /* 长按 Y 执行混合预设。不同技能的首段必须在前一招收尾后的首次更新尝试。 */
     configure(&profile,expansion);record_actions=emulate_combo=true;
     Write32(methods_data[0],0x29,0);Write32(methods_data[1],0x29,0);
     Write32(hud_data,0x12C,(uint32_t)-1);Write32(hud_data,0x120,(uint32_t)-1);
     for (int stage=0;stage<6;++stage) {
         int before=releases;
-        g_intent.held=g_intent.pressed=KEY(PAD_Y);g_input.now+=16;Game_Update();
-        if (releases==before) {g_intent.pressed=0;Game_Update();}
+        g_intent.held=KEY(PAD_Y);g_intent.pressed=stage==0 ? KEY(PAD_Y):0;
+        g_input.now+=16;Game_Update();
         CHECK(releases==before+1 && arg1==(stage%3==1 ? 1002:1001));
         CHECK((int)Read32(hud_data,0x120)==stage%3);
         ptr(roles[0],profile.active_offset,NULL);engine_tick+=2;Combat_End();
-        g_intent.held=g_intent.pressed=0;Game_Update();
     }
 
     /* 原生同帧结束后立即续段：即使下一次轮询仍忙，结束通知也已打开正确的后续选择窗口。 */

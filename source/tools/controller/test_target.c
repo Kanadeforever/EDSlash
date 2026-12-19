@@ -211,11 +211,40 @@ static void pending_and_lifecycle(bool expansion)
     ptr(roles[0],expansion ? 0x3DE:0x3D2,NULL);Combat_Reset();Game_Release();
 }
 
+static void combo_after_crossing(bool expansion)
+{
+    for(int directional=0;directional<2;++directional) {
+        Profile profile;configure(&profile,expansion);
+        test_target_setting=1;record_actions=emulate_combo=true;
+        Write32(hud_data,0x12C,(uint32_t)-1);Write32(hud_data,0x120,(uint32_t)-1);
+        Write32(methods_data[0],0x29,0);Write32(methods_data[1],0x29,0);
+        if(directional) {
+            Write32(methods_data[1],0x8A,1);ptr(methods_data[1],0x8C,target_command);
+            Write32(target_command,8,2);Write32(target_command,12,74);Write32(effects_data[0],0x22,201);
+        }
+
+        /* 角色起初朝右。第一招命中后越过敌人，原转向接口在回放中更新朝向为左。 */
+        g_intent.held=g_intent.pressed=KEY(PAD_Y);Game_Update();
+        CHECK(releases==1 && arg2==6528);
+        hit_enemy(runtime_data,100,90);CHECK(Combat_Target()==2);
+        Write32(roles[0],0x2C,6500);Target_Update(roles[0]);CHECK(last_aim.x==6464);
+        Write32(roles[0],0x14B,4);
+        ptr(roles[0],profile.active_offset,NULL);Combat_End();
+        g_intent.pressed=0;Game_Update();
+
+        /* 同一套组的近战续接应朝左。定向招式仍采用玩家保存的向右输入。 */
+        CHECK(releases==2 && arg1==1002 && !Combat_Target());
+        CHECK(arg2==(directional ? 6628:6372) && arg3==6400);
+        Combat_Reset();Game_Release();
+    }
+}
+
 int main(void)
 {
     ring_visual_regression(false);ring_visual_regression(true);
     pending_and_lifecycle(false);pending_and_lifecycle(true);
     rebuilt_policy(false);rebuilt_policy(true);native_isolation(false);native_isolation(true);
+    combo_after_crossing(false);combo_after_crossing(true);
     printf("命中建锁、松键保留、收招与中断、迟到弹道、近战转身、定向技能和原生隔离通过：%u项\n",checks);
     return 0;
 }

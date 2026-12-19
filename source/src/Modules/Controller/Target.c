@@ -255,19 +255,30 @@ bool Target_IsDirectional(int method)
     return directional;
 }
 
-static WorldPoint facing_point(void *role)
+static void read_facing(void *role,const WorldPoint *origin,float *x,float *y)
 {
-    WorldPoint origin={(int)Read32(role,0x2C),(int)Read32(role,0x30)};
     unsigned count=Read32(role,0x2BF)==16 ? 16:8,facing=Read32(role,0x14B);
-    target.aim_x=0;target.aim_y=1;
+    *x=0;*y=1;
     for (unsigned i=0;i<count;++i) {
         float angle=(float)i*6.28318530718f/count;
-        WorldPoint probe={origin.x+(int)lroundf(cosf(angle)*256),origin.y+(int)lroundf(sinf(angle)*256)};
-        if ((unsigned)((This2)g_profile->facing_direction)(role,NULL,(int)(uintptr_t)&probe,(int)(uintptr_t)&origin)==facing) {
-            target.aim_x=cosf(angle);target.aim_y=sinf(angle);break;
+        WorldPoint probe={origin->x+(int)lroundf(cosf(angle)*256),origin->y+(int)lroundf(sinf(angle)*256)};
+        if ((unsigned)((This2)g_profile->facing_direction)(role,NULL,(int)(uintptr_t)&probe,(int)(uintptr_t)origin)==facing) {
+            *x=cosf(angle);*y=sinf(angle);break;
         }
     }
-    target.aim_ready=true;return origin;
+}
+static void remember_facing(void *role)
+{
+    WorldPoint origin={(int)Read32(role,0x2C),(int)Read32(role,0x30)};
+    read_facing(role,&origin,&target.aim_x,&target.aim_y);
+    target.aim_ready=true;
+}
+WorldPoint Target_FacingPoint(void *role)
+{
+    /* 读取角色最近的实际转身方向，保留独立的摇杆瞄准供飞行与落点招式使用。 */
+    WorldPoint origin={(int)Read32(role,0x2C),(int)Read32(role,0x30)};
+    float x,y;read_facing(role,&origin,&x,&y);
+    return (WorldPoint){origin.x+(int)lroundf(x*128),origin.y+(int)lroundf(y*128)};
 }
 WorldPoint Target_Point(void *role,bool directional)
 {
@@ -275,7 +286,7 @@ WorldPoint Target_Point(void *role,bool directional)
     void *enemy=Game_Resolve(Target_Handle());
     if (!directional && Game_Enemy(role,enemy))
         return (WorldPoint){(int)Read32(enemy,0x2C),(int)Read32(enemy,0x30)};
-    if (!target.aim_ready) (void)facing_point(role);
+    if (!target.aim_ready) remember_facing(role);
     return (WorldPoint){origin.x+(int)lroundf(target.aim_x*128),origin.y+(int)lroundf(target.aim_y*128)};
 }
 void Target_Update(void *role)
@@ -293,7 +304,7 @@ void Target_Update(void *role)
         target.cleaned=true;
     }
     if (target.runtime_handle && !action_active(role)) Target_ActionEnded();
-    if (!target.aim_ready) (void)facing_point(role);
+    if (!target.aim_ready) remember_facing(role);
     if (g_intent.lx!=0 || g_intent.ly!=0) {
         float x,y;Control_WorldDirection(g_intent.lx,g_intent.ly,&x,&y);
         if (x*target.aim_x+y*target.aim_y<0.995f) {
