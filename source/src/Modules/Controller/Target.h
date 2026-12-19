@@ -14,13 +14,15 @@ bool Target_Initialize(void);
 void Target_Shutdown(void);
 void Target_Reset(void);
 void Target_Suspend(void);
-/* 在每次输入采样后处理松手，预览或交互提前返回也不能保留旧命中会话。 */
+/* 输入采样检查锁定来源和动作身份，世界更新提前返回时也能清理旧锁。 */
 void Target_SampleInput(void);
 void Target_Update(void *role);
 uint32_t Target_Handle(void);
 WorldPoint Target_Point(void *role,bool directional);
 bool Target_IsDirectional(int method);
 void Target_RecordRuntime(void *runtime);
+/* 当前动作收尾时清锁，保留原版已接受的下一招。 */
+void Target_ActionEnded(void);
 void Target_RecordPending(int opcode,int method,int a2,int a3);
 TargetHit Target_BeginHit(void *victim,void *attacker,void *runtime,bool was_enemy);
 void Target_EndHit(const TargetHit *hit,float health_before);

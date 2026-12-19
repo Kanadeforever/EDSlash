@@ -5,12 +5,10 @@
 /* 目标只由有效命中取得。瞄准方向独立保存，敌人绕后不会改写定向技能的意图。 */
 static struct {
     void *world;
-    uint32_t actor,target,generation;
-    bool held,aim_ready,cleaned,pending_owned,rebuilt;
+    uint32_t actor,target,generation,runtime_handle;
+    bool aim_ready,cleaned,pending_owned,rebuilt;
     float aim_x,aim_y;
     int pending[4];
-    uint32_t roots[64];
-    unsigned root_count,root_next;
     bool class_cached,class_directional;
     int class_method;
     uintptr_t class_methods,class_effects;
@@ -108,13 +106,16 @@ static void ring_patch(BYTE *out)
     uintptr_t hook=g_profile->game_id==GAME_ID_DAOJIAN ? (uintptr_t)ring_base_hook:(uintptr_t)ring_expansion_hook;
     int32_t relative=(int32_t)(hook-g_profile->target_ring_gate-5);memcpy(out+1,&relative,4);
 }
-static bool attack_held(void)
+static bool lock_enabled(void)
 {
-    if (!owns_input()) return false;
-    if (g_intent.layer==LAYER_GAME) return (g_intent.held&(KEY(PAD_X)|KEY(PAD_Y)))!=0;
-    if (g_intent.layer==LAYER_SKILL || g_intent.layer==LAYER_ITEM || g_intent.layer==LAYER_DUAL)
-        return (g_intent.held&(KEY(PAD_A)|KEY(PAD_B)|KEY(PAD_X)|KEY(PAD_Y)))!=0;
-    return false;
+    return Target_Rebuilt() && owns_input() &&
+        g_intent.layer!=LAYER_MENU && g_intent.layer!=LAYER_ACTION_MENU;
+}
+static bool action_active(void *role)
+{
+    /* 角色或场景已变化，或活动动作已被替换时，旧动作的目标和弹道都失去资格。 */
+    return target.runtime_handle && target.world==scope() && target.actor==Read32(role,0x14) &&
+        target.runtime_handle==Read32(ReadPtr(role,g_profile->active_offset),0x14);
 }
 static void cancel_pending(void)
 {
@@ -129,14 +130,21 @@ static void cancel_pending(void)
     }
     target.pending_owned=false;
 }
+void Target_ActionEnded(void)
+{
+    /* 自然收招只结束这次动作的锁。已提交的下一招仍由原版待执行队列处理。 */
+    target.target=0;target.runtime_handle=0;++target.generation;
+}
 void Target_Interrupted(void)
 {
-    cancel_pending();target.target=0;target.root_count=target.root_next=0;++target.generation;
+    cancel_pending();Target_ActionEnded();
 }
-void Target_Suspend(void) { Target_Interrupted();target.held=false; }
+void Target_Suspend(void) { Target_Interrupted(); }
 void Target_SampleInput(void)
 {
-    if (Target_Rebuilt() && target.held && !attack_held()) Target_Suspend();
+    if (!target.runtime_handle && !target.pending_owned) return;
+    if (!lock_enabled()) Target_Suspend();
+    else if (target.runtime_handle && !action_active(Game_Player())) Target_ActionEnded();
 }
 void Target_Reset(void)
 {
@@ -284,21 +292,17 @@ void Target_Update(void *role)
         if (g_profile->target_clear) ((This0)g_profile->target_clear)(role,NULL);
         target.cleaned=true;
     }
-    bool held=attack_held(),stick=g_intent.lx!=0 || g_intent.ly!=0;
-    if (!held && target.held) Target_Interrupted();
-    target.held=held;
-    if (!held) target.target=0;
+    if (target.runtime_handle && !action_active(role)) Target_ActionEnded();
     if (!target.aim_ready) (void)facing_point(role);
-    if (stick) {
+    if (g_intent.lx!=0 || g_intent.ly!=0) {
         float x,y;Control_WorldDirection(g_intent.lx,g_intent.ly,&x,&y);
         if (x*target.aim_x+y*target.aim_y<0.995f) {
             /* 明确的新方向结束旧命中会话，旧飞行物不能把刚放弃的敌人重新锁回。 */
             Target_Interrupted();target.aim_x=x;target.aim_y=y;
         }
     }
-    if (target.target && !Game_Enemy(role,Game_Resolve(target.target))) target.target=0;
     void *active=ReadPtr(role,g_profile->active_offset);
-    if (held && target.target && (!active || !Target_IsDirectional((int)Read32(active,0x97)))) {
+    if (Target_Handle() && !Target_IsDirectional((int)Read32(active,0x97))) {
         WorldPoint point=Target_Point(role,false),origin={(int)Read32(role,0x2C),(int)Read32(role,0x30)};
         /* 近战越过目标时使用原转向接口面对敌人；不提交走路、追近或取消动作。 */
         ((This2)g_profile->facing_point)(role,NULL,(int)(uintptr_t)&point,(int)(uintptr_t)&origin);
@@ -306,9 +310,11 @@ void Target_Update(void *role)
 }
 uint32_t Target_Handle(void)
 {
-    if (!Target_Rebuilt() || !attack_held() || !target.actor || !target.target) return 0;
-    void *role=Game_Player(),*enemy=Game_Resolve(target.target);
-    if (target.world!=scope() || target.actor!=Read32(role,0x14) || !Game_Enemy(role,enemy)) {
+    if (!target.target || !lock_enabled()) return 0;
+    void *role=Game_Player();
+    if (!action_active(role)) return 0;
+    void *enemy=Game_Resolve(target.target);
+    if (!Game_Enemy(role,enemy)) {
         target.target=0;return 0;
     }
     uint32_t bits=Read32(enemy,g_profile->health_offset);float health;memcpy(&health,&bits,4);
@@ -317,25 +323,26 @@ uint32_t Target_Handle(void)
 }
 void Target_RecordRuntime(void *runtime)
 {
-    if (!Target_Rebuilt() || !attack_held() || !target.held || !Memory_Readable(runtime,0x18)) return;
-    uint32_t handle=Read32(runtime,0x14);if (!handle) return;
-    target.roots[target.root_next]=handle;target.root_next=(target.root_next+1)%64;
-    if (target.root_count<64) ++target.root_count;
+    if (!lock_enabled()) return;
+    uint32_t handle=Read32(runtime,0x14);
+    if (!handle || handle==target.runtime_handle) return;
+    /* 发招成功通知可能先于原版写活动指针，登记时只记录真实动作的句柄。 */
+    Target_ActionEnded();target.runtime_handle=handle;
 }
 void Target_RecordPending(int opcode,int method,int a2,int a3)
 {
+    if (!lock_enabled()) return;
     target.pending[0]=opcode;target.pending[1]=method;target.pending[2]=a2;target.pending[3]=a3;
     target.pending_owned=true;
 }
 TargetHit Target_BeginHit(void *victim,void *attacker,void *runtime,bool was_enemy)
 {
     TargetHit hit={0};
-    if (!was_enemy || !Target_Rebuilt() || !attack_held() || !target.held ||
-        attacker!=Game_Player() || target.actor!=Read32(attacker,0x14) || target.world!=scope()) return hit;
-    /* 子效果继承父运行时Handle。只有本攻击会话建立的根或其可验证后代能够建锁。 */
+    if (!was_enemy || !lock_enabled() || attacker!=Game_Player() || !action_active(attacker)) return hit;
+    /* 只有当前动作的根或其可验证的子效果能够建锁，已收招的飞行物不能建锁。 */
     for (unsigned depth=0;depth<8 && Memory_Readable(runtime,0x44B);++depth) {
         uint32_t own=Read32(runtime,0x14),parent=Read32(runtime,0x447);
-        for (unsigned i=0;i<target.root_count;++i) if (target.roots[i]==own || target.roots[i]==parent) hit.eligible=true;
+        hit.eligible=target.runtime_handle==own || target.runtime_handle==parent;
         if (hit.eligible || !parent || parent==own) break;
         runtime=Game_Resolve(parent);
     }
@@ -344,9 +351,11 @@ TargetHit Target_BeginHit(void *victim,void *attacker,void *runtime,bool was_ene
 }
 void Target_EndHit(const TargetHit *hit,float health_before)
 {
-    if (!hit || !hit->eligible || !Target_Rebuilt() || !attack_held() ||
-        hit->generation!=target.generation || hit->world!=scope() || hit->actor!=target.actor ||
-        Game_Resolve(hit->victim_handle)!=hit->victim || !Game_Enemy(Game_Player(),hit->victim)) return;
+    if (!hit || !hit->eligible || !lock_enabled() || hit->generation!=target.generation ||
+        hit->world!=scope() || hit->actor!=target.actor) return;
+    void *role=Game_Player();
+    if (!action_active(role) ||
+        Game_Resolve(hit->victim_handle)!=hit->victim || !Game_Enemy(role,hit->victim)) return;
     uint32_t bits=Read32(hit->victim,g_profile->health_offset);float after;memcpy(&after,&bits,4);
     /* 原受击返回1也可能是miss；首版以真实伤害确认命中，格挡/零伤害不误建锁。 */
     if (!isfinite(health_before) || !isfinite(after) || health_before<=0 || after>=health_before || after<=0) return;

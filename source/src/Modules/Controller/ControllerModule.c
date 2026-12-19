@@ -284,7 +284,7 @@ static void __fastcall end_hook(void *original,void *unused)
 {
     (void)unused;
     /* 此调用位于原生当前玩家 Runtime 结束链，角色活动指针已经清空。
-       只更新时间标记，不取消动作、不补发按键，保留自动续段的原生顺序。 */
+       同步结束锁定和历史计时，保留原先的待执行动作和自动续段顺序。 */
     if (Combat_OwnsHistory()) Combat_End();
     else {
         Feedback_RuntimeEnded();

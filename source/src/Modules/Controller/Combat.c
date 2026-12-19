@@ -279,6 +279,7 @@ void Combat_Record(int selector,int direction)
 
 void Combat_End(void)
 {
+    Target_ActionEnded();
     Feedback_RuntimeEnded();
     if (!Combat_OwnsHistory() || !combat.history.count || combat.dodge_prepared ||
         (combat.offset_active && combat.offset_dodging)) return;

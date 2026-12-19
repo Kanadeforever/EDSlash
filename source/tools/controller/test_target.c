@@ -95,8 +95,9 @@ static void ring_visual_regression(bool expansion)
     CHECK(probe_ring(roles[1],ring_surface,321,234)==34 && ring_draws==1);
     CHECK(probe_ring(roles[0],ring_surface,321,234)==34 && ring_draws==1);
     CHECK(!Read32(roles[0],0x143) && last_opcode==10 && !move_requests);
-    set_health(roles[1],0);CHECK(probe_ring(roles[1],ring_surface,321,234)==34 && ring_draws==1);
-    g_intent.held=0;Target_SampleInput();CHECK(probe_ring(roles[1],ring_surface,321,234)==34 && ring_draws==1);
+    g_intent.held=0;Target_SampleInput();
+    CHECK(probe_ring(roles[1],ring_surface,321,234)==34 && ring_draws==2);
+    set_health(roles[1],0);CHECK(probe_ring(roles[1],ring_surface,321,234)==34 && ring_draws==2);
     test_target_setting=0;CHECK(probe_ring(roles[1],ring_surface,321,234)==17);
     test_target_setting=1;g_intent.layer=LAYER_MOUSE;CHECK(probe_ring(roles[1],ring_surface,321,234)==17);
     Target_Shutdown();CHECK(!memcmp(code,setter_bytes,17) && code[64]==0x8B && code[65]==(expansion ? 0x17:0x16));
@@ -126,13 +127,17 @@ static void rebuilt_policy(bool expansion)
     CHECK(last_opcode==10 && arg1==1002 && arg2==6628 && arg3==6400);
     last_aim=(WorldPoint){-1,-1};Target_Update(roles[0]);CHECK(last_aim.x==-1);
 
-    /* 松手立即脱锁；在原受击回调中途发生松手，也拒绝回调后的迟到锁定。 */
+    /* 原受击回调中途松键仍属于同一个在途动作，返回时仍可用实际伤害建锁。 */
     BYTE old_runtime[sizeof runtime_data];memcpy(old_runtime,runtime_data,sizeof old_runtime);
     TargetHit old_hit=Target_BeginHit(roles[1],roles[0],runtime_data,true);
     g_intent.held=g_intent.pressed=0;Target_SampleInput();CHECK(!Combat_Target());
     Game_Update();CHECK(!Combat_Target());
-    set_health(roles[1],80);Target_EndHit(&old_hit,90);CHECK(!Combat_Target());
+    set_health(roles[1],80);Target_EndHit(&old_hit,90);CHECK(Combat_Target()==2);
+    Game_Update();CHECK(Combat_Target()==2);
+    /* 即使玩家已经再次按住攻击，当前动作结束也应立即清除锁定。 */
+    g_intent.held=KEY(PAD_Y);
     ptr(roles[0],profile.active_offset,NULL);Combat_End();
+    CHECK(!Combat_Target());hit_enemy(old_runtime,80,79);CHECK(!Combat_Target());
     g_intent.held=g_intent.pressed=KEY(PAD_X);Game_Update();
     hit_enemy(old_runtime,80,70);CHECK(!Combat_Target());
     hit_enemy(runtime_data,70,60);CHECK(Combat_Target()==2);
@@ -191,11 +196,14 @@ static void pending_and_lifecycle(bool expansion)
     g_intent.held=KEY(PAD_X);Target_Update(roles[0]);
     for(unsigned i=0;i<4;++i)Write32(roles[0],profile.pending_offset+i*4,(uint32_t[]){11,1001,2,0}[i]);
     Target_RecordPending(11,1001,2,0);g_intent.held=0;Target_SampleInput();
+    CHECK(Read32(roles[0],profile.pending_offset)==11);
+    Combat_End();CHECK(Read32(roles[0],profile.pending_offset)==11);
+    Target_Interrupted();
     CHECK(!Read32(roles[0],profile.pending_offset));
     g_intent.held=KEY(PAD_X);Target_Update(roles[0]);
     for(unsigned i=0;i<4;++i)Write32(roles[0],profile.pending_offset+i*4,(uint32_t[]){11,1001,2,0}[i]);
     Target_RecordPending(11,1001,2,0);Write32(roles[0],profile.pending_offset+4,1002);
-    g_intent.held=0;Target_SampleInput();CHECK(Read32(roles[0],profile.pending_offset+4)==1002);
+    Target_Interrupted();CHECK(Read32(roles[0],profile.pending_offset+4)==1002);
     /* 正式清理必须包含伴随对象，不能只清玩家可见的单个字段。 */
     BYTE companion[0x40]={0};ptr(roles[0],expansion ? 0x3DE:0x3D2,companion);
     Write32(roles[0],0x143,2);Write32(companion,0x28,2);Target_Update(roles[0]);
@@ -208,6 +216,6 @@ int main(void)
     ring_visual_regression(false);ring_visual_regression(true);
     pending_and_lifecycle(false);pending_and_lifecycle(true);
     rebuilt_policy(false);rebuilt_policy(true);native_isolation(false);native_isolation(true);
-    printf("命中建锁、松手中断/迟到弹道、近战转身、定向技能与原生玩家隔离通过：%u项\n",checks);
+    printf("命中建锁、松键保留、收招与中断、迟到弹道、近战转身、定向技能和原生隔离通过：%u项\n",checks);
     return 0;
 }
