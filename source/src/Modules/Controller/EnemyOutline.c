@@ -7,8 +7,9 @@
 #include <string.h>
 
 /* 原画布尺寸取自DirectDraw。每个敌人只存自己的裁剪区域，超出缓存时跳过该敌人。 */
-enum { MAX_PIXELS = 512 * 512 };
+enum { MAX_PIXELS = 512 * 512, MAX_OUTLINE_PIXELS = 65536 };
 typedef struct { int x,y,width,height; } DrawRect;
+typedef void (__fastcall *SceneDraw)(void *,void *);
 typedef int (__fastcall *RoleDraw)(void *,void *,void *);
 typedef int (__fastcall *TerrainDraw)(void *,void *,void *,const DrawRect *,int);
 typedef int (__fastcall *ScaledDraw)(void *,void *,void *,const int *,uintptr_t,int,int);
@@ -18,17 +19,18 @@ typedef int (__cdecl *BodyWaiZhuan)(void *,void *,int,int,const DrawRect *);
 /* 两作的Steam和非Steam基线分别共用这些CALL。按原CALL目标校验后才会安装。 */
 typedef struct {
     uintptr_t role,body,body_call[2],scaled,scaled_call[2],terrain,terrain_call;
+    uintptr_t scene,scene_call;
 } OutlineProfile;
 static const OutlineProfile dao = {0x41F500,0x4E75F0,{0x41F839,0x41F8A0},
-    0x41EBB0,{0x41F811,0x41F87E},0x431290,0x420498};
+    0x41EBB0,{0x41F811,0x41F87E},0x431290,0x420498,0x407220,0x4048E7};
 static const OutlineProfile wai = {0x427B70,0x4EE030,{0x427E8E,0x427EDE},
-    0x4271E0,{0x427E6C,0},0x43A930,0x428A7D};
+    0x4271E0,{0x427E6C,0},0x43A930,0x428A7D,0x40E280,0x40B8A7};
 static const OutlineProfile *profile;
 static X86Detour role_entry;
 static struct {
     uintptr_t site;
     BYTE original[5],installed[5];
-} calls[5];
+} calls[6];
 static unsigned call_count;
 static bool ready;
 static struct {
@@ -40,9 +42,14 @@ static struct {
 } capture;
 static uint32_t prior[MAX_PIXELS];
 static BYTE body_mask[MAX_PIXELS];
+/* 只记录本次场景绘制产生的轮廓坐标，避免轮廓被后画物件盖掉，
+ * 也避免已画轮廓混入后续角色的原始像素比较。 */
+static void *frame_canvas;
+static struct { LONG x,y; unsigned ink; } pending[MAX_OUTLINE_PIXELS];
+static unsigned pending_count;
 
 /* 显存可由窗口包装器提供，按每帧实际像素格式处理常见的16、24和32位RGB。
- * 只在复制或混色期间持有锁，原绘制进行时已交还画布。 */
+ * 只在采样或帧末着色期间持有锁，原绘制进行时已交还画布。 */
 typedef struct {
     IDirectDrawSurface *surface;
     DDSURFACEDESC desc;
@@ -107,7 +114,6 @@ static bool sample(void *wrapper, int stage,unsigned ink)
         valid=valid && EqualRect(&rect,&capture.rect) && canvas.bytes==capture.bytes && rgb==capture.rgb;
     }
     if (valid) {
-        uint32_t color=canvas_ink(ink,green,canvas.bytes);
         BYTE *row=(BYTE *)canvas.desc.lpSurface+(size_t)rect.top*canvas.desc.lPitch+
             (size_t)rect.left*canvas.bytes;
         for (unsigned y=0;y<height;++y,row+=canvas.desc.lPitch) {
@@ -121,15 +127,59 @@ static bool sample(void *wrapper, int stage,unsigned ink)
                 else if (body_mask[i] && ((pixel^prior[i])&rgb) &&
                     ((x && !body_mask[i-1]) || (x+1<width && !body_mask[i+1]) ||
                      (y && !body_mask[i-width]) || (y+1<height && !body_mask[i+width]))) {
-                    /* 一像素全覆盖。只着色前景覆盖的角色边缘，保留原透明区和可见部分。 */
-                    uint32_t outlined=(pixel&~rgb)|color;
-                    memcpy(p,&outlined,canvas.bytes);
+                    /* 保存确实被前景覆盖的边缘像素。场景画完后再按这一像素着色。 */
+                    if (pending_count<MAX_OUTLINE_PIXELS) {
+                        pending[pending_count].x=rect.left+(LONG)x;
+                        pending[pending_count].y=rect.top+(LONG)y;
+                        pending[pending_count++].ink=ink;
+                    }
                 }
             }
         }
     }
     canvas.surface->lpVtbl->Unlock(canvas.surface,canvas.desc.lpSurface);
     return valid;
+}
+
+static void finish_outline(void *wrapper)
+{
+    /* 帧末只锁一次表面。即使表面丢失或换了尺寸，旧轮廓也不会留到下一帧。 */
+    unsigned count=pending_count;
+    pending_count=0;
+    Canvas canvas;
+    if (!count || !lock_canvas(&canvas,wrapper)) return;
+    RECT surface={0,0,LONG_MAX,LONG_MAX};
+    if (clip_rect(&canvas,&surface)) {
+        const DDPIXELFORMAT *pf=&canvas.desc.ddpfPixelFormat;
+        uint32_t rgb=pf->dwRBitMask|pf->dwGBitMask|pf->dwBBitMask;
+        for (unsigned i=0;i<count;++i) {
+            LONG x=pending[i].x,y=pending[i].y;
+            if (x>=surface.right || y>=surface.bottom) continue;
+            BYTE *p=(BYTE *)canvas.desc.lpSurface+(size_t)y*canvas.desc.lPitch+(size_t)x*canvas.bytes;
+            uint32_t pixel=0;
+            memcpy(&pixel,p,canvas.bytes);
+            pixel=(pixel&~rgb)|canvas_ink(pending[i].ink,pf->dwGBitMask,canvas.bytes);
+            memcpy(p,&pixel,canvas.bytes);
+        }
+    }
+    canvas.surface->lpVtbl->Unlock(canvas.surface,canvas.desc.lpSurface);
+}
+
+static void __fastcall scene_draw(void *self,void *unused)
+{
+    SceneDraw original=(SceneDraw)profile->scene;
+    if (!ready || frame_canvas || !RuntimeConfig_GetInt(CONFIG_ENEMY_OUTLINE)) {
+        original(self,NULL);
+        return;
+    }
+    /* 原场景调用优先使用 +0x24C 的画布，缺失时用首字段。原函数返回时
+     * 场景及战斗特效均已完成，后续的画面缩放和 HUD 仍沿原版时序。 */
+    frame_canvas=ReadPtr(self,0x24C);
+    if (!frame_canvas) frame_canvas=ReadPtr(self,0);
+    pending_count=0;
+    original(self,NULL);
+    finish_outline(frame_canvas);
+    frame_canvas=NULL;
 }
 
 static bool before_body(void *canvas,const DrawRect *clip)
@@ -190,7 +240,7 @@ static int __fastcall terrain_draw(void *object,void *unused,void *canvas,const 
 static int __fastcall role_draw(void *role,void *unused,void *canvas)
 {
     RoleDraw original=(RoleDraw)role_entry.gateway;
-    if (!ready || capture.role || !RuntimeConfig_GetInt(CONFIG_ENEMY_OUTLINE))
+    if (!frame_canvas || canvas!=frame_canvas || capture.role)
         return original(role,NULL,canvas);
     void *player=Game_Player();
     if (!player || (player!=role && !Game_Enemy(player,role))) return original(role,NULL,canvas);
@@ -224,6 +274,8 @@ static bool hook_call(uintptr_t site,uintptr_t original,uintptr_t replacement)
 void EnemyOutline_Shutdown(void)
 {
     ready=false;
+    pending_count=0;
+    frame_canvas=NULL;
     while (call_count) {
         --call_count;
         void *site=(void *)calls[call_count].site;
@@ -244,7 +296,8 @@ bool EnemyOutline_Initialize(void)
         hook_call(profile->body_call[1],profile->body,body) &&
         hook_call(profile->scaled_call[0],profile->scaled,scaled) &&
         (!profile->scaled_call[1] || hook_call(profile->scaled_call[1],profile->scaled,scaled)) &&
-        hook_call(profile->terrain_call,profile->terrain,(uintptr_t)terrain_draw)) {
+        hook_call(profile->terrain_call,profile->terrain,(uintptr_t)terrain_draw) &&
+        hook_call(profile->scene_call,profile->scene,(uintptr_t)scene_draw)) {
         ready=true;
         return true;
     }

@@ -62,13 +62,20 @@ static void render(unsigned ink,uint32_t packed_ink)
     CHECK(sample(wrapper,BEFORE_TERRAIN,0));
     for (unsigned y=0;y<=3;++y) for (unsigned x=0;x<=2;++x) pixel_set(x,y,0);
     CHECK(sample(wrapper,AFTER_TERRAIN,ink));
+    CHECK(pixel_get(1,1)==0 && pixel_get(2,3)==0);
+    /* 模拟后续物件和战斗特效盖住同一区域。场景收尾才画线，线下仍保留原特效。 */
+    pixel_set(1,1,blue_mask);
+    pixel_set(2,2,blue_mask);
+    finish_outline(wrapper);
     CHECK(pixel_get(1,1)==packed_ink && pixel_get(2,3)==packed_ink);
-    CHECK(pixel_get(2,2)==0 && pixel_get(0,1)==0 && pixel_get(3,1)==blue_mask);
+    CHECK(pixel_get(2,2)==blue_mask && pixel_get(0,1)==0 && pixel_get(3,1)==blue_mask);
     CHECK(pixel_get(3,2)==body && !locked_canvas);
-    /* 下一次没有前景覆盖变化，重新着色不会覆盖上一次的结果。 */
+    /* 下一次没有前景覆盖变化，也不会补画已经消费的旧帧描边。 */
+    pixel_set(1,1,0);
     CHECK(sample(wrapper,BEFORE_TERRAIN,0));
-    CHECK(sample(wrapper,AFTER_TERRAIN,0));
-    CHECK(pixel_get(1,1)==packed_ink);
+    CHECK(sample(wrapper,AFTER_TERRAIN,ink));
+    finish_outline(wrapper);
+    CHECK(pixel_get(1,1)==0 && pending_count==0);
 }
 
 int main(void)
