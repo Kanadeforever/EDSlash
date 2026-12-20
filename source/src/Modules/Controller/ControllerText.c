@@ -43,6 +43,7 @@ const char ControllerText_Startup_SdlInitializationFailedLog[] = "[停止] SDL�
 const char ControllerText_Startup_ActionStageInstallFailedLog[] = "[停止] 无法安装动作阶段，已撤回采样入口。";
 const char ControllerText_Startup_GameplayHooksInstallFailedLog[] = "[停止] 防御/闪避/菜单入口未通过安装，已撤回手柄动作阶段。";
 const char ControllerText_Startup_BusinessReadyLog[] = "[启动] %s；SDL、输入采样和原版目标解析后阶段已就绪。";
+const char ControllerText_Startup_EnemyOutlineUnavailableLog[] = "[显示] 角色绘制入口校验或安装失败，受遮挡敌人描边未启用。";
 const char ControllerText_Startup_LegacyAsiDetectedLog[] = "[Controller][停止] 检测到旧独立ASI，请停用它后使用统一插件。";
 const char ControllerText_Startup_SamplingBridgeInstalledLog[] = "[Controller] 采样桥已安装，完整初始化延后到游戏输入线程。";
 /* Crash：对应源文件使用的显示文字与诊断信息。 */

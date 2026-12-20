@@ -28,6 +28,8 @@ extern const char RuntimeText_Config_AuxiliaryUiAboveHudLabel[];
 extern const char RuntimeText_Config_AuxiliaryUiAboveHudDescription[];
 extern const char RuntimeText_Config_ItemNamesAlwaysVisibleLabel[];
 extern const char RuntimeText_Config_ItemNamesAlwaysVisibleDescription[];
+extern const char RuntimeText_Config_EnemyOutlineLabel[];
+extern const char RuntimeText_Config_EnemyOutlineDescription[];
 extern const char RuntimeText_Config_AutoPickupModeLabel[];
 extern const char RuntimeText_Config_AutoPickupModeDescription[];
 extern const char RuntimeText_Config_PickupScanIntervalLabel[];

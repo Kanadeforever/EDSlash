@@ -12,6 +12,7 @@
 #include "Menu.h"
 #include "Cursor.h"
 #include "Inspect.h"
+#include "EnemyOutline.h"
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
@@ -367,6 +368,8 @@ static void initialize_runtime(void)
         patch((void *)g_profile->resolver_call,saved_call,5);
         Log_Write(ControllerText_Startup_GameplayHooksInstallFailedLog);Input_Shutdown();return;
     }
+    /* 描边只是显示功能，地址不符时保留其余原有输入和显示模块。 */
+    if (!EnemyOutline_Initialize()) Log_Write(ControllerText_Startup_EnemyOutlineUnavailableLog);
     installed = true;
     runtime_state = 1;
     Log_Write(ControllerText_Startup_BusinessReadyLog, g_profile->name);
@@ -402,7 +405,7 @@ void ControllerModule_Shutdown(void)
     SettingsWindow_Close();
     /* 仅在显式卸载时撤回仍归本模块的入口；进程终止不在Loader锁内关闭SDL线程。 */
     if (!g_profile || !original_keyboard) return;
-        Inspect_Shutdown();Cursor_Shutdown();ActionMenu_Shutdown();Menu_Shutdown();Feedback_Shutdown();Target_Shutdown();Guard_Shutdown();
+        EnemyOutline_Shutdown();Inspect_Shutdown();Cursor_Shutdown();ActionMenu_Shutdown();Menu_Shutdown();Feedback_Shutdown();Target_Shutdown();Guard_Shutdown();
         if (hooked_window && (WNDPROC)GetWindowLongPtrW(hooked_window,GWLP_WNDPROC)==window_hook)
             SetWindowLongPtrW(hooked_window,GWLP_WNDPROC,(LONG_PTR)previous_window_proc);
         /* 不支持运行中反复热装卸；正常显式卸载时只撤销仍归本插件拥有的补丁。 */

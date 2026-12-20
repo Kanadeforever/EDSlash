@@ -11,7 +11,7 @@ static void copy_bytes(unsigned char* destination,
     }
 }
 
-/* 只允许三种已经从四份原EXE核实的完整入口。
+/* 只允许已经从四份原EXE核实的完整入口。
  * 逐字节白名单同时保证指令边界和没有相对转移；未知前缀直接拒绝，
  * 不分配网关、不写游戏字节。这里不是通用指令解码或重定位器。 */
 static int supported_prefix(const unsigned char* bytes, unsigned long size)
@@ -19,9 +19,12 @@ static int supported_prefix(const unsigned char* bytes, unsigned long size)
     static const unsigned char input[5] = {0x33,0xC0,0x8D,0x51,0x08};
     static const unsigned char ground[7] = {0x83,0xEC,0x08,0x8D,0x54,0x24,0x00};
     static const unsigned char pickup[5] = {0x56,0x8B,0x74,0x24,0x0C};
+    /* 角色绘制第一条指令读取线程的异常处理链，占六个字节。 */
+    static const unsigned char role_draw[6] = {0x64,0xA1,0x00,0x00,0x00,0x00};
     const unsigned char* expected = 0;
     unsigned long i;
     if (size == 7ul) expected = ground;
+    else if (size == 6ul) expected = role_draw;
     else if (size == 5ul) {
         expected = bytes[0] == input[0] ? input : pickup;
     }

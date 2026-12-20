@@ -18,6 +18,7 @@ void Target_Suspend(void);
 void Target_SampleInput(void);
 void Target_Update(void *role);
 uint32_t Target_Handle(void);
+bool Target_IsDisplayedLock(void *role);
 WorldPoint Target_Point(void *role,bool directional);
 /* 返回附近最近敌人的句柄。推杆时只找杆方向内的敌人，找不到则写入杆方向点。 */
 uint32_t Target_AttackPoint(void *role,WorldPoint *point);

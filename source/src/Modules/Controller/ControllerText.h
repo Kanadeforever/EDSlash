@@ -36,6 +36,7 @@ extern const char ControllerText_Startup_SdlInitializationFailedLog[];
 extern const char ControllerText_Startup_ActionStageInstallFailedLog[];
 extern const char ControllerText_Startup_GameplayHooksInstallFailedLog[];
 extern const char ControllerText_Startup_BusinessReadyLog[];
+extern const char ControllerText_Startup_EnemyOutlineUnavailableLog[];
 extern const char ControllerText_Startup_LegacyAsiDetectedLog[];
 extern const char ControllerText_Startup_SamplingBridgeInstalledLog[];
 extern const char ControllerText_Crash_NormalInputStage[];

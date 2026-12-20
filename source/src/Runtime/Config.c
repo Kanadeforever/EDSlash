@@ -78,7 +78,9 @@ static const ConfigDescriptor fields[CONFIG_COUNT]={
     K(CONFIG_WORLD_LEFT,"left_action",RuntimeText_Config_LeftActionButtonLabel,2),K(CONFIG_WORLD_RIGHT,"right_action",RuntimeText_Config_RightActionButtonLabel,3),
     K(CONFIG_WORLD_RUN,"run",RuntimeText_Config_RunButtonLabel,6),K(CONFIG_WORLD_MAP,"minimap",RuntimeText_Config_MapButtonLabel,7),
     K(CONFIG_WORLD_SYSTEM,"system_menu",RuntimeText_Config_SystemMenuButtonLabel,5),
-    B(CONFIG_LOG_ENABLED,"logging","enabled",RuntimeText_Config_LoggingEnabledLabel,RuntimeText_Config_LoggingEnabledDescription,CONFIG_APPLY_FRAME)
+    B(CONFIG_LOG_ENABLED,"logging","enabled",RuntimeText_Config_LoggingEnabledLabel,RuntimeText_Config_LoggingEnabledDescription,CONFIG_APPLY_FRAME),
+    {CONFIG_ENEMY_OUTLINE,"qol.enemy_outline","enabled",RuntimeText_Config_EnemyOutlineLabel,
+     RuntimeText_Config_EnemyOutlineDescription,CONFIG_BOOL,0,0,1,1,NULL,NULL,CONFIG_APPLY_FRAME}
 };
 #undef B
 #undef N

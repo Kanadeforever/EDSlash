@@ -155,10 +155,12 @@ edslash_test(test_startup tools/controller/test_startup.c src/Runtime/ModuleRegi
     src/Modules/Controller/Control.c src/Modules/Controller/Game.c src/Modules/Controller/Combat.c src/Modules/Controller/Target.c
     src/Modules/Controller/SkillResolver.c src/Modules/Controller/Guard.c src/Modules/Controller/Feedback.c
     src/Modules/Controller/ActionMenu.c src/Modules/Controller/Menu.c src/Modules/Controller/Cursor.c src/Modules/Controller/Crash.c src/Modules/Controller/Inspect.c src/Runtime/Focus.c)
-target_sources(test_startup PRIVATE src/Runtime/SettingsWindow.c src/Runtime/SettingsModel.c)
+target_sources(test_startup PRIVATE src/Runtime/SettingsWindow.c src/Runtime/SettingsModel.c
+    src/Modules/Controller/EnemyOutline.c)
 target_link_libraries(test_startup PRIVATE user32 gdi32)
 
 edslash_test(test_notice tools/qol/test_notice.c)
+edslash_test(test_enemy_outline tools/controller/test_enemy_outline.c)
 edslash_test(test_autopickup tools/qol/test_autopickup.c)
 edslash_test(test_random_name_ui tools/qol/test_random_name_ui.c src/Modules/QOL/RandomName.c)
 target_link_libraries(test_random_name_ui PRIVATE user32 gdi32)

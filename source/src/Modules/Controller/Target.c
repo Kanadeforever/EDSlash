@@ -29,6 +29,15 @@ static bool owns_input(void)
         RuntimeConfig_GetInt(CONFIG_CONTROLLER_ENABLED) && g_intent.layer!=LAYER_MOUSE &&
         g_intent.layer!=LAYER_NATIVE && g_intent.layer!=LAYER_NONE;
 }
+
+/* 描边与原锁定圈共用目标来源。原版来源读取世界控制器的当前目标句柄。 */
+bool Target_IsDisplayedLock(void *role)
+{
+    uint32_t handle=Read32(role,0x14);
+    if (!handle) return false;
+    if (Target_Rebuilt() && owns_input()) return handle==Target_Handle();
+    return handle==Read32(ReadPtr(scope(),0x30),0);
+}
 /* 返回1表示本绘制分支由重编处理，包括“没有目标所以不画”；返回0沿原版资格继续。
  * 原圈资源按敌人体型选择，坐标、绘制层、颜色和裁剪均复用原角色绘制的参数。 */
 static int __cdecl draw_ring(void *role,void *surface,int x,int y)

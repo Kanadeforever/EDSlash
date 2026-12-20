@@ -36,6 +36,8 @@ int RuntimeWin32_WriteCode(unsigned long address,const void *bytes,unsigned long
 }
 int X86Detour_Install(X86Detour *d,unsigned long t,unsigned long r,unsigned long n)
 {(void)d;(void)t;(void)r;(void)n;return 0;}
+/* 此宿主不安装机器码入口，回滚时没有网关需要释放。 */
+int X86Detour_Remove(X86Detour *d) {return !d->installed;}
 void RuntimeLog_VWrite(const char *f,va_list args) {(void)f;(void)args;}
 void RuntimeLog_Write(const char *format,...) {(void)format;}
 int RuntimeWin32_IsReadable(unsigned long address,unsigned long size)

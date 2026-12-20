@@ -4,7 +4,7 @@
 /*
  * X86Detour 只处理已经人工确认过函数头的 32 位入口跳转。
  * 不重定位相对CALL/JMP，不是通用Hook器。逐字节只接受已核实的
- * 输入帧5字节、地面更新7字节和拾取5字节入口；扩展必须先有原EXE证据。
+ * 输入帧、地面更新、拾取和角色绘制入口；扩展必须先有原EXE证据。
  */
 typedef struct X86Detour {
     unsigned long target;
