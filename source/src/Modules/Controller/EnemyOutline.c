@@ -1,6 +1,6 @@
 #include "Plugin.h"
 #include "EnemyOutline.h"
-#include "Target.h"
+#include "Guard.h"
 #include "../../Runtime/X86Detour.h"
 #include <ddraw.h>
 #include <limits.h>
@@ -77,14 +77,17 @@ static bool clip_rect(Canvas *canvas,RECT *rect)
     return rect->right>rect->left && rect->bottom>rect->top;
 }
 
-/* 0.5像素用一个像素的50%覆盖率表示。各颜色通道分别取半，避免进位串色。 */
-static uint32_t blend_half(uint32_t pixel,uint32_t mask,uint32_t ink)
+/* 颜色以RGB表示；写入前按画布的通道位数取整，保留高位等非RGB数据。 */
+enum { ENEMY_INK=0xFFEB88, HIT_INK=0xFF4848, PLAYER_INK=0x8DDAFF };
+static uint32_t canvas_ink(unsigned ink,uint32_t green,unsigned bytes)
 {
-    return (pixel&~mask) | (((pixel&mask)+(ink&mask))>>1 & mask);
+    if (bytes!=2) return ink;
+    if (green==0x07E0) return ((ink>>8)&0xF800)|((ink>>5)&0x07E0)|((ink>>3)&0x1F);
+    return ((ink>>9)&0x7C00)|((ink>>6)&0x03E0)|((ink>>3)&0x1F);
 }
 
 enum { BEFORE_BODY, AFTER_BODY, BEFORE_TERRAIN, AFTER_TERRAIN };
-static bool sample(void *wrapper, int stage, bool locked)
+static bool sample(void *wrapper, int stage,unsigned ink)
 {
     Canvas canvas;
     if (!lock_canvas(&canvas,wrapper)) return false;
@@ -104,6 +107,7 @@ static bool sample(void *wrapper, int stage, bool locked)
         valid=valid && EqualRect(&rect,&capture.rect) && canvas.bytes==capture.bytes && rgb==capture.rgb;
     }
     if (valid) {
+        uint32_t color=canvas_ink(ink,green,canvas.bytes);
         BYTE *row=(BYTE *)canvas.desc.lpSurface+(size_t)rect.top*canvas.desc.lPitch+
             (size_t)rect.left*canvas.bytes;
         for (unsigned y=0;y<height;++y,row+=canvas.desc.lPitch) {
@@ -117,11 +121,9 @@ static bool sample(void *wrapper, int stage, bool locked)
                 else if (body_mask[i] && ((pixel^prior[i])&rgb) &&
                     ((x && !body_mask[i-1]) || (x+1<width && !body_mask[i+1]) ||
                      (y && !body_mask[i-width]) || (y+1<height && !body_mask[i+width]))) {
-                    /* 只有前景实际改变的角色边缘像素才混色。保持透明孔和角色可见部分。 */
-                    uint32_t color=(pixel&~rgb)|blend_half(pixel&red,red,red)|
-                        blend_half(pixel&green,green,locked ? 0 : green)|
-                        blend_half(pixel&blue,blue,locked ? 0 : blue);
-                    memcpy(p,&color,canvas.bytes);
+                    /* 一像素全覆盖。只着色前景覆盖的角色边缘，保留原透明区和可见部分。 */
+                    uint32_t outlined=(pixel&~rgb)|color;
+                    memcpy(p,&outlined,canvas.bytes);
                 }
             }
         }
@@ -145,14 +147,14 @@ static bool before_body(void *canvas,const DrawRect *clip)
         if (capture.rect.right>clip->x+clip->width) capture.rect.right=clip->x+clip->width;
         if (capture.rect.bottom>clip->y+clip->height) capture.rect.bottom=clip->y+clip->height;
     }
-    return sample(canvas,BEFORE_BODY,false);
+    return sample(canvas,BEFORE_BODY,0);
 }
 
 static int __fastcall body_dao(void *animation,void *unused,void *canvas,int x,int y,int shade,const DrawRect *clip)
 {
     bool sampled=before_body(canvas,clip);
     int result=((BodyDaoJian)profile->body)(animation,NULL,canvas,x,y,shade,clip);
-    if (sampled) capture.has_body=sample(canvas,AFTER_BODY,false);
+    if (sampled) capture.has_body=sample(canvas,AFTER_BODY,0);
     return result;
 }
 
@@ -160,7 +162,7 @@ static int __cdecl body_wai(void *animation,void *canvas,int x,int y,const DrawR
 {
     bool sampled=before_body(canvas,clip);
     int result=((BodyWaiZhuan)profile->body)(animation,canvas,x,y,clip);
-    if (sampled) capture.has_body=sample(canvas,AFTER_BODY,false);
+    if (sampled) capture.has_body=sample(canvas,AFTER_BODY,0);
     return result;
 }
 
@@ -170,7 +172,7 @@ static int __fastcall scaled_body(void *role,void *unused,void *canvas,const int
 {
     bool sampled=before_body(canvas,NULL);
     int result=((ScaledDraw)profile->scaled)(role,NULL,canvas,position,source,style,shade);
-    if (sampled) capture.has_body=sample(canvas,AFTER_BODY,false);
+    if (sampled) capture.has_body=sample(canvas,AFTER_BODY,0);
     return result;
 }
 
@@ -179,7 +181,7 @@ static int __fastcall terrain_draw(void *object,void *unused,void *canvas,const 
     /* 原版只在深度和投影范围相交时回画前景物件。取第一个物件绘制之前的像素，
      * 避免把角色阴影、锁定圈和附加特效误算成前景遮挡。 */
     if (capture.has_body && canvas==capture.canvas && !capture.has_terrain) {
-        capture.has_terrain=sample(canvas,BEFORE_TERRAIN,false);
+        capture.has_terrain=sample(canvas,BEFORE_TERRAIN,0);
         if (!capture.has_terrain) capture.has_body=false;
     }
     return ((TerrainDraw)profile->terrain)(object,NULL,canvas,rect,style);
@@ -191,11 +193,14 @@ static int __fastcall role_draw(void *role,void *unused,void *canvas)
     if (!ready || capture.role || !RuntimeConfig_GetInt(CONFIG_ENEMY_OUTLINE))
         return original(role,NULL,canvas);
     void *player=Game_Player();
-    if (!player || !Game_Enemy(player,role)) return original(role,NULL,canvas);
+    if (!player || (player!=role && !Game_Enemy(player,role))) return original(role,NULL,canvas);
     capture.role=role;
     capture.canvas=canvas;
     int result=original(role,NULL,canvas);
-    if (capture.has_terrain) sample(canvas,AFTER_TERRAIN,Target_IsDisplayedLock(role));
+    if (capture.has_terrain) {
+        unsigned ink=player==role ? PLAYER_INK : Guard_RecentlyHit(player,role) ? HIT_INK : ENEMY_INK;
+        sample(canvas,AFTER_TERRAIN,ink);
+    }
     memset(&capture,0,sizeof capture);
     return result;
 }

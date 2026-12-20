@@ -17,6 +17,8 @@ void Guard_Reset(void);
 void Guard_Periodic(void *role,float amount);
 void Guard_RunCost(void *role,float amount);
 int Guard_Hit(void *role,int index);
+/* 查询同一场景中该敌人最近是否受到当前玩家的实际伤害。 */
+bool Guard_RecentlyHit(void *player,void *enemy);
 /* 在原版攻击受击回调执行完后，用实际生命减少确认命中，再给真正的攻击者恢复体力。 */
 void Guard_RecoverHit(void *victim,void *attacker,float health_before,bool was_enemy);
 #endif

@@ -49,28 +49,26 @@ static uint32_t pixel_get(unsigned x,unsigned y)
     return value;
 }
 
-static void render(bool target_locked)
+static void render(unsigned ink,uint32_t packed_ink)
 {
     memset(pixels,0,sizeof pixels);
     capture.rect=(RECT){-1,-1,5,5};
-    CHECK(sample(wrapper,BEFORE_BODY,false));
+    CHECK(sample(wrapper,BEFORE_BODY,0));
     uint32_t body=red_mask|green_mask;
     for (unsigned y=1;y<=3;++y) for (unsigned x=1;x<=3;++x) pixel_set(x,y,body);
-    CHECK(sample(wrapper,AFTER_BODY,false));
+    CHECK(sample(wrapper,AFTER_BODY,0));
     /* 角色绘制后的效果画在右上边缘。在前景覆盖之前已被采样，应保留原色。 */
     pixel_set(3,1,blue_mask);
-    CHECK(sample(wrapper,BEFORE_TERRAIN,false));
+    CHECK(sample(wrapper,BEFORE_TERRAIN,0));
     for (unsigned y=0;y<=3;++y) for (unsigned x=0;x<=2;++x) pixel_set(x,y,0);
-    CHECK(sample(wrapper,AFTER_TERRAIN,target_locked));
-    uint32_t ink=(red_mask>>1 & red_mask);
-    if (!target_locked) ink|=(green_mask>>1 & green_mask)|(blue_mask>>1 & blue_mask);
-    CHECK(pixel_get(1,1)==ink && pixel_get(2,3)==ink);
+    CHECK(sample(wrapper,AFTER_TERRAIN,ink));
+    CHECK(pixel_get(1,1)==packed_ink && pixel_get(2,3)==packed_ink);
     CHECK(pixel_get(2,2)==0 && pixel_get(0,1)==0 && pixel_get(3,1)==blue_mask);
     CHECK(pixel_get(3,2)==body && !locked_canvas);
-    /* 下一次没有任何前景像素发生变化，白线与红线均不应出现。 */
-    CHECK(sample(wrapper,BEFORE_TERRAIN,false));
-    CHECK(sample(wrapper,AFTER_TERRAIN,!target_locked));
-    CHECK(pixel_get(1,1)==ink);
+    /* 下一次没有前景覆盖变化，重新着色不会覆盖上一次的结果。 */
+    CHECK(sample(wrapper,BEFORE_TERRAIN,0));
+    CHECK(sample(wrapper,AFTER_TERRAIN,0));
+    CHECK(pixel_get(1,1)==packed_ink);
 }
 
 int main(void)
@@ -81,16 +79,17 @@ int main(void)
     IDirectDrawSurface *ptr=&surface;
     memcpy(wrapper+0x2D,&ptr,sizeof ptr);
     bits=16;red_mask=0xF800;green_mask=0x07E0;blue_mask=0x1F;
-    render(false);
-    render(true);
+    render(ENEMY_INK,0xFF51);
+    render(HIT_INK,0xFA49);
+    render(PLAYER_INK,0x8EDF);
     red_mask=0x7C00;green_mask=0x03E0;
-    render(false);
+    render(ENEMY_INK,0x7FB1);
     bits=24;red_mask=0xFF0000;green_mask=0xFF00;blue_mask=0xFF;
-    render(true);
+    render(HIT_INK,0xFF4848);
     bits=32;
-    render(false);
+    render(PLAYER_INK,0x8DDAFF);
     same_canvas=false;
-    CHECK(!sample(wrapper,BEFORE_BODY,false));
+    CHECK(!sample(wrapper,BEFORE_BODY,0));
     return 0;
 }
 
@@ -106,7 +105,7 @@ bool Memory_Readable(const void *p,size_t n) {return false;}
 bool Memory_Patch(void *p,const void *data,size_t n) {return false;}
 void *Game_Player(void) {return NULL;}
 bool Game_Enemy(void *role,void *candidate) {return false;}
-bool Target_IsDisplayedLock(void *role) {return false;}
+bool Guard_RecentlyHit(void *player,void *enemy) {return false;}
 int RuntimeConfig_GetInt(ConfigId id) {return 0;}
 int X86Detour_Install(X86Detour *d,unsigned long target,unsigned long replacement,unsigned long overwrite) {return 0;}
 int X86Detour_Remove(X86Detour *d) {return 1;}

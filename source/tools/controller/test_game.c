@@ -46,6 +46,7 @@ static int test_offset_setting=1,test_offset_grace;
 static int test_target_setting;
 static int test_dodge_setting=1,test_dodge_distance=128,test_aim_ms=500;
 static int test_guard_setting=1,test_run_setting=1,test_cost=-1,test_recovery=-1;
+static int test_outline_setting;
 static unsigned checks,readiness_logs;
 static unsigned move_requests;
 static bool reject_move;
@@ -108,6 +109,7 @@ int RuntimeConfig_GetInt(ConfigId id)
     case CONFIG_GUARD_PERCENT:return test_cost>=0 ? test_cost:0;
     case CONFIG_RECOVERY_MODE:return test_recovery>=0;
     case CONFIG_RECOVERY_PERCENT:return test_recovery>=0 ? test_recovery:0;
+    case CONFIG_ENEMY_OUTLINE:return test_outline_setting;
     case CONFIG_MOUSE_SPEED:return 900;
     case CONFIG_CONTROLLER_ENABLED:return test_controller_setting;
     case CONFIG_MOVE_LEAD:return 12;
@@ -229,7 +231,8 @@ static int __fastcall native_select(void *self, void *unused_edx,int value) { (v
 static int __fastcall native_quick(void *self, void *unused_edx,int value) { (void)unused_edx; CHECK(self==hud_data);quick_slot=value;return 1; }
 static int __fastcall native_inspect_gate(void *self, void *unused_edx,int handle) { (void)unused_edx; CHECK(self==manager_data && handle==3);return busy_gate; }
 static int __fastcall native_hover(void *self, void *unused_edx,int handle) { (void)unused_edx; CHECK(self==manager_data && handle>=0 && handle<=3);Write32(self,4,(uint32_t)handle);return 1; }
-static int __cdecl native_relation(void *a,void *b) { CHECK(a==roles[0] && b==roles[1]);return 1; }
+static int __cdecl native_relation(void *a,void *b)
+{ CHECK(a==roles[0] && (b==roles[1] || (test_outline_setting && b==roles[2])));return 1; }
 static int __fastcall native_template(void *self, void *unused_edx,int a,int b) { (void)unused_edx; CHECK(self==record_data && a==0x1F && b==1);return 0xFFFF; }
 static int __fastcall native_jm(void *self, void *unused_edx,int id)
 { (void)unused_edx; CHECK(self==ui_data);return page_visible && id==0x94 ? (int)(uintptr_t)page_data:0; }
@@ -876,6 +879,25 @@ static void guard_regression(bool expansion)
     CHECK(read_float(roles[0],profile.stamina_offset)==46);damage_from_npc=false;
     write_float(roles[0],profile.stamina_offset,98);((This1)profile.hit_receiver)(roles[1], NULL,(int)(uintptr_t)runtime_data);
     CHECK(read_float(roles[0],profile.stamina_offset)==100);
+#ifndef EDSLASH_REAL_CONFIG
+    /* 键鼠下的原受击入口同样标记敌人；标记覆盖范围攻击的多个实际扣血目标。 */
+    test_outline_setting=1;g_intent.layer=LAYER_NATIVE;
+    damage_to_apply=0;((This1)profile.hit_receiver)(roles[1],NULL,(int)(uintptr_t)runtime_data);
+    CHECK(!Guard_RecentlyHit(roles[0],roles[1]));
+    damage_to_apply=5;damage_from_npc=true;
+    ((This1)profile.hit_receiver)(roles[1],NULL,(int)(uintptr_t)runtime_data);
+    CHECK(!Guard_RecentlyHit(roles[0],roles[1]));damage_from_npc=false;
+    test_recovery=0;CHECK(Guard_ApplySettings());write_float(roles[0],profile.stamina_offset,40);
+    ((This1)profile.hit_receiver)(roles[1],NULL,(int)(uintptr_t)runtime_data);
+    CHECK(Guard_RecentlyHit(roles[0],roles[1]) && read_float(roles[0],profile.stamina_offset)==40);
+    Write32(roles[2],profile.interact_offset,0);write_float(roles[2],profile.health_offset,100);
+    ((This1)profile.hit_receiver)(roles[2],NULL,(int)(uintptr_t)runtime_data);
+    CHECK(Guard_RecentlyHit(roles[0],roles[1]) && Guard_RecentlyHit(roles[0],roles[2]));
+    world_ptr=NULL;CHECK(!Guard_RecentlyHit(roles[0],roles[1]));world_ptr=world_data;
+    Sleep(375);CHECK(!Guard_RecentlyHit(roles[0],roles[1]) && !Guard_RecentlyHit(roles[0],roles[2]));
+    Write32(roles[2],profile.interact_offset,1);
+    test_outline_setting=0;test_recovery=-1;CHECK(Guard_ApplySettings());
+#endif
     /* 两作使用真实受击网关回放敌人攻击玩家；震动取决于原回调后的实伤。 */
     PadInput saved_input=g_input;g_input.connected=g_input.focused=true;
     damage_owner_override=roles[1];damage_to_apply=5;hit_rumble_calls=0;

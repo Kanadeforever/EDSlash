@@ -29,6 +29,48 @@ static int dodge_distance=128;
 /* 位移状态与按键锁分开：松开LT或切鼠标不会让已启动的直线闪避突然回到圆弧算法。 */
 static struct { void *world;uint32_t actor;WorldPoint start;float dx,dy;unsigned frame;bool active; } dash;
 
+/* 每个受击敌人分别计时，范围攻击可同时标记多个目标。句柄含代数。 */
+enum { HIT_MARK_COUNT=64, HIT_MARK_MS=350 };
+static struct {
+    void *world;
+    uint32_t player;
+    struct { uint32_t enemy; ULONGLONG expires; } marks[HIT_MARK_COUNT];
+    unsigned next;
+} recent_hits;
+
+static void mark_hit(void *player,uint32_t enemy)
+{
+    void *world=ReadPtr((void *)g_profile->world_global,0);
+    uint32_t handle=Read32(player,0x14);
+    if (!world || !handle || !enemy) return;
+    if (world!=recent_hits.world || handle!=recent_hits.player) {
+        memset(&recent_hits,0,sizeof recent_hits);
+        recent_hits.world=world;
+        recent_hits.player=handle;
+    }
+    ULONGLONG expires=GetTickCount64()+HIT_MARK_MS;
+    for (unsigned i=0;i<HIT_MARK_COUNT;++i) {
+        if (recent_hits.marks[i].enemy==enemy) {
+            recent_hits.marks[i].expires=expires;
+            return;
+        }
+    }
+    unsigned slot=recent_hits.next++ % HIT_MARK_COUNT;
+    recent_hits.marks[slot].enemy=enemy;
+    recent_hits.marks[slot].expires=expires;
+}
+
+bool Guard_RecentlyHit(void *player,void *enemy)
+{
+    if (!recent_hits.world || ReadPtr((void *)g_profile->world_global,0)!=recent_hits.world ||
+        Read32(player,0x14)!=recent_hits.player) return false;
+    uint32_t handle=Read32(enemy,0x14);
+    if (!handle) return false;
+    ULONGLONG now=GetTickCount64();
+    for (unsigned i=0;i<HIT_MARK_COUNT;++i)
+        if (recent_hits.marks[i].enemy==handle) return recent_hits.marks[i].expires>now;
+    return false;
+}
 
 static bool controlled(void *role)
 {
@@ -91,13 +133,17 @@ int Guard_Hit(void *role,int index)
 
 void Guard_RecoverHit(void *victim,void *attacker,float health_before,bool was_enemy)
 {
-    if (!was_enemy || !controlled(attacker) || !Memory_Readable(victim,g_profile->health_offset+4) ||
-        Game_Resolve(Read32(victim,0x14))!=victim) return;
+    if (!was_enemy || !controlled(attacker) || !Memory_Readable(victim,g_profile->health_offset+4)) return;
+    uint32_t handle=Read32(victim,0x14);
+    if (Game_Resolve(handle)!=victim) return;
     uint32_t bits=Read32(victim,g_profile->health_offset);float health_after;
     memcpy(&health_after,&bits,4);
     /* 原回调返回“已处理”也可能是 miss，必须核对实际生命减少。
      * 致命一击同样可恢复；回血、格挡、无敌或攻击失败都不满足此条件。 */
     if (!(health_after<health_before)) return;
+    /* 显示反馈只依赖真实扣血，即使设置为零恢复也要标记这次命中。 */
+    if (RuntimeConfig_GetInt(CONFIG_ENEMY_OUTLINE) && isfinite(health_before) &&
+        isfinite(health_after) && health_before>0) mark_hit(attacker,handle);
     float amount=stamina_per_hit(attacker,true);
     if (amount<=0) return;
     ((Adjust)g_profile->stamina_adjust)(attacker, NULL,amount);
@@ -498,6 +544,7 @@ bool Guard_Initialize(void)
 
 void Guard_Shutdown(void)
 {
+    memset(&recent_hits,0,sizeof recent_hits);
     if (!installed) return;
     uintptr_t targets[10]={g_profile->guard_periodic_call,g_profile->guard_hit_call,
                          g_profile->guard_input_release_call,g_profile->guard_run_call,g_profile->dodge_gate,g_profile->hit_receiver,g_profile->dodge_init_call,g_profile->dodge_motion_call,g_profile->guard_angle_gate,g_profile->combo_reset_call};
