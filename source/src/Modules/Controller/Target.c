@@ -6,7 +6,7 @@
 static struct {
     void *world;
     uint32_t actor,target,generation,runtime_handle;
-    bool aim_ready,cleaned,pending_owned,rebuilt;
+    bool aim_ready,cleaned,pending_owned,rebuilt,continuing;
     float aim_x,aim_y;
     int pending[4];
     bool class_cached,class_directional;
@@ -113,9 +113,19 @@ static bool lock_enabled(void)
 }
 static bool action_active(void *role)
 {
-    /* 角色或场景已变化，或活动动作已被替换时，旧动作的目标和弹道都失去资格。 */
-    return target.runtime_handle && target.world==scope() && target.actor==Read32(role,0x14) &&
-        target.runtime_handle==Read32(ReadPtr(role,g_profile->active_offset),0x14);
+    if (!target.runtime_handle || target.world!=scope() || target.actor!=Read32(role,0x14)) return false;
+    uint32_t active=Read32(ReadPtr(role,g_profile->active_offset),0x14);
+    if (target.continuing) {
+        /* 原版在同一调用栈内替换活动实例。新实例继承目标，旧实例的命中不能再建锁。 */
+        if (!active || active==target.runtime_handle) return false;
+        target.runtime_handle=active;target.continuing=false;
+    }
+    return target.runtime_handle==active;
+}
+static bool native_continuation(void)
+{
+    const void *gate=g_profile ? (void *)g_profile->history_gate:NULL;
+    return Memory_Readable(gate,4) && Read32(gate,0)==0;
 }
 static void cancel_pending(void)
 {
@@ -130,21 +140,33 @@ static void cancel_pending(void)
     }
     target.pending_owned=false;
 }
+static void clear_action(void)
+{
+    target.target=0;target.runtime_handle=0;target.continuing=false;++target.generation;
+}
 void Target_ActionEnded(void)
 {
-    /* 自然收招只结束这次动作的锁。已提交的下一招仍由原版待执行队列处理。 */
-    target.target=0;target.runtime_handle=0;++target.generation;
+    /* 只有原版已进入自动续段时保留目标，等待它同步创建新实例。普通收招立即脱锁。 */
+    if (target.runtime_handle && native_continuation()) {
+        target.continuing=true;++target.generation;
+    } else clear_action();
 }
 void Target_Interrupted(void)
 {
-    cancel_pending();Target_ActionEnded();
+    cancel_pending();clear_action();
 }
 void Target_Suspend(void) { Target_Interrupted(); }
+static void refresh_action(void *role)
+{
+    /* 续段失败后原版会恢复历史门。此时没有新实例，就结束本次锁定。 */
+    if (target.runtime_handle && !action_active(role) && !(target.continuing && native_continuation()))
+        clear_action();
+}
 void Target_SampleInput(void)
 {
     if (!target.runtime_handle && !target.pending_owned) return;
     if (!lock_enabled()) Target_Suspend();
-    else if (target.runtime_handle && !action_active(Game_Player())) Target_ActionEnded();
+    else refresh_action(Game_Player());
 }
 void Target_Reset(void)
 {
@@ -289,6 +311,41 @@ WorldPoint Target_Point(void *role,bool directional)
     if (!target.aim_ready) remember_facing(role);
     return (WorldPoint){origin.x+(int)lroundf(target.aim_x*128),origin.y+(int)lroundf(target.aim_y*128)};
 }
+static bool enemy_alive(void *role,void *enemy)
+{
+    if (!Game_Enemy(role,enemy)) return false;
+    uint32_t bits=Read32(enemy,g_profile->health_offset);float health;memcpy(&health,&bits,4);
+    return isfinite(health) && health>0;
+}
+uint32_t Target_AttackPoint(void *role,WorldPoint *point)
+{
+    WorldPoint origin={(int)Read32(role,0x2C),(int)Read32(role,0x30)};
+    bool stick=g_intent.lx!=0 || g_intent.ly!=0;
+    float x=0,y=0;
+    if (stick) {
+        Control_WorldDirection(g_intent.lx,g_intent.ly,&x,&y);
+        *point=(WorldPoint){origin.x+(int)lroundf(x*128),origin.y+(int)lroundf(y*128)};
+    }
+    /* 在攻击请求中搜索六格内的有效敌人。推杆时限制在左右各 45 度内，再比较实际距离。 */
+    double best=384.0*384.0;
+    uint32_t handle=0;
+    void *entities=ReadPtr((void *)g_profile->entities_global,0);
+    void *candidate=ReadPtr(entities,0x1C);
+    for (unsigned i=0;candidate && i<4096;++i) {
+        if (!Memory_Readable(candidate,0x6B)) break;
+        WorldPoint position={(int)Read32(candidate,0x2C),(int)Read32(candidate,0x30)};
+        double dx=(double)position.x-origin.x,dy=(double)position.y-origin.y;
+        double distance=dx*dx+dy*dy,dot=dx*x+dy*y;
+        bool in_direction=!stick || (dot>0 && dot*dot>=distance*0.5);
+        if (in_direction && distance<=best && (!handle || distance<best) && enemy_alive(role,candidate)) {
+            handle=Read32(candidate,0x14);best=distance;*point=position;
+        }
+        void *next=ReadPtr(candidate,8);
+        if (next==candidate) break;
+        candidate=next;
+    }
+    return handle;
+}
 void Target_Update(void *role)
 {
     if (!role) {Target_Suspend();return;}
@@ -303,7 +360,7 @@ void Target_Update(void *role)
         if (g_profile->target_clear) ((This0)g_profile->target_clear)(role,NULL);
         target.cleaned=true;
     }
-    if (target.runtime_handle && !action_active(role)) Target_ActionEnded();
+    refresh_action(role);
     if (!target.aim_ready) remember_facing(role);
     if (g_intent.lx!=0 || g_intent.ly!=0) {
         float x,y;Control_WorldDirection(g_intent.lx,g_intent.ly,&x,&y);
@@ -325,20 +382,16 @@ uint32_t Target_Handle(void)
     void *role=Game_Player();
     if (!action_active(role)) return 0;
     void *enemy=Game_Resolve(target.target);
-    if (!Game_Enemy(role,enemy)) {
-        target.target=0;return 0;
-    }
-    uint32_t bits=Read32(enemy,g_profile->health_offset);float health;memcpy(&health,&bits,4);
-    if (!isfinite(health) || health<=0) target.target=0;
+    if (!enemy_alive(role,enemy)) target.target=0;
     return target.target;
 }
 void Target_RecordRuntime(void *runtime)
 {
     if (!lock_enabled()) return;
     uint32_t handle=Read32(runtime,0x14);
-    if (!handle || handle==target.runtime_handle) return;
+    if (!handle || (!target.continuing && handle==target.runtime_handle)) return;
     /* 发招成功通知可能先于原版写活动指针，登记时只记录真实动作的句柄。 */
-    Target_ActionEnded();target.runtime_handle=handle;
+    clear_action();target.runtime_handle=handle;
 }
 void Target_RecordPending(int opcode,int method,int a2,int a3)
 {

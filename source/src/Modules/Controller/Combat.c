@@ -360,7 +360,7 @@ static WorldPoint aim_point(void *role)
         WorldPoint point={(int)Read32(target,0x2C),(int)Read32(target,0x30)};
         return point;
     }
-    /* 原版档采用原生输入维护得出的最终鼠标世界点，不再另选最近敌人。 */
+    /* 手柄当次没有选出进攻目标时，回退到原版的最终鼠标世界点。 */
     void *mouse=ReadPtr((void *)g_profile->mouse_global,0);
     return (WorldPoint){(int)Read32(mouse,0x2C),(int)Read32(mouse,0x30)};
 }
@@ -439,7 +439,10 @@ void Combat_Update(void *role)
            不手工取消活动 Runtime，能否衔接或中断仍由原版动作协议决定。 */
 
     }
-    WorldPoint point=aim_point(role);
+    bool stick=g_intent.lx!=0 || g_intent.ly!=0;
+    WorldPoint point=aim_point(role),facing=point;
+    uint32_t nearest=Target_AttackPoint(role,&facing);
+    if (!combat.point_request) point=facing;
     ResolvedSkill resolved;
     bool parsed=resolve_request(role,combat.selection,&point,&combat.history,
         combat.source==ACTION_SKILL || combat.source==ACTION_THROW || combat.source==ACTION_ULTIMATE,&resolved);
@@ -462,7 +465,7 @@ void Combat_Update(void *role)
             return;
         }
     }
-    if (Target_Rebuilt() && !combat.point_request) {
+    if (Target_Rebuilt() && !combat.point_request && !nearest && !stick) {
         bool directional=Target_IsDirectional(resolved.method);
         bool follow_facing=!active && !edge && held && right && combat.source==ACTION_COMBO &&
             !combat.target && g_intent.lx==0 && g_intent.ly==0;
@@ -473,7 +476,8 @@ void Combat_Update(void *role)
             if (!resolve_request(role,combat.selection,&point,&combat.history,
                 combat.source==ACTION_SKILL || combat.source==ACTION_THROW || combat.source==ACTION_ULTIMATE,&resolved)) return;
         }
-    } else if (!Target_Rebuilt() && !combat.target && !combat.point_request && resolved.method<10000) {
+    } else if (!Target_Rebuilt() && !nearest && !stick && !combat.target &&
+        !combat.point_request && resolved.method<10000) {
         void *method=(void *)(uintptr_t)((This1)g_profile->lookup)((void *)g_profile->methods,NULL,resolved.method);
         if (Memory_Readable(method,0x7A) && (int)Read32(method,0x76)>0 && g_profile->native_target_get) {
             void *native=(void *)(uintptr_t)((This0)g_profile->native_target_get)(role,NULL);
@@ -492,8 +496,12 @@ void Combat_Update(void *role)
         combat.pending=record && combat.retries!=0;return;
     }
     WorldPoint origin={(int)Read32(role,0x2C),(int)Read32(role,0x30)};
-    if (!active && Read32(role,0x73)==1)
-        ((This2)g_profile->facing_point)(role, NULL,(int)(uintptr_t)&point,(int)(uintptr_t)&origin);
+    /* 能开始进攻时，先向本次选出的敌人转身。指定落点单独保存，绝不在这里改写。 */
+    if ((nearest && (!active || (resolved.continuation && resolved.from_start))) ||
+        (!active && Read32(role,0x73)==1)) {
+        const WorldPoint *turn=nearest ? &facing:&point;
+        ((This2)g_profile->facing_point)(role, NULL,(int)(uintptr_t)turn,(int)(uintptr_t)&origin);
+    }
     combat.owned=true;
     bool saved_issued=combat.issued,saved_right=combat.issued_right;
     int saved_selector=combat.issued_selector,saved_combo=combat.issued_combo,saved_selection=combat.issued_selection;
@@ -507,13 +515,14 @@ void Combat_Update(void *role)
     combat.issued_selection=combat.selection;combat.issued_source=combat.source;combat.issued_slot=combat.combo_slot;
     combat.issued_epoch=combat.combo_epoch;combat.issued_index=combat.request_index;
     combat.issued_method=resolved.method;combat.issued_restart=resolved.restart;
-    void *target_role=Game_Resolve(combat.target);
+    uint32_t attack_target=nearest ? nearest:stick ? 0:combat.target;
+    void *target_role=Game_Resolve(attack_target);
     int opcode,a2,a3;
     if (!Target_Rebuilt() && !combat.point_request && Game_Enemy(role,target_role)) {
         opcode=9;
         if (!combat.right && (!resolved.sequence || (resolved.method<10000 &&
             ((This1)g_profile->method_distance)(role, NULL,resolved.method)<=96))) opcode=11;
-        a2=(int)combat.target;a3=0;
+        a2=(int)attack_target;a3=0;
     } else {
         opcode=10;a2=point.x;a3=point.y;
     }

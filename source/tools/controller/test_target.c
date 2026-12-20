@@ -110,7 +110,7 @@ static void rebuilt_policy(bool expansion)
     set_health(roles[1],100);Write32(roles[0],0x143,2);
     g_intent.held=g_intent.pressed=KEY(PAD_X);Game_Update();
     CHECK(releases==1 && last_opcode==10 && !Combat_Target() && !Read32(roles[0],0x143));
-    CHECK(last_aim.x==6528 && move_requests==0);
+    CHECK(last_aim.x==6464 && move_requests==0);
     hit_enemy(runtime_data,100,100);CHECK(!Combat_Target());
     hit_enemy(runtime_data,100,90);CHECK(Combat_Target()==2);
     /* 近战越过敌人后朝向敌人，但定向瞄准仍保留原来朝右的意图。 */
@@ -123,8 +123,11 @@ static void rebuilt_policy(bool expansion)
     Write32(target_command,8,2);Write32(target_command,12,74);Write32(effects_data[0],0x22,201);
     CHECK(Target_IsDirectional(1002) && !Target_IsDirectional(1001));
     ptr(roles[0],profile.active_offset,NULL);Combat_End();Write32(hud_data,0x12C,222);
+    /* 朝右推杆，背后的敌人不能改写飞行招式方向。 */
+    g_intent.lx=0.5f;g_intent.ly=0.25f;
     g_intent.held=g_intent.pressed=KEY(PAD_Y);Game_Update();
     CHECK(last_opcode==10 && arg1==1002 && arg2==6628 && arg3==6400);
+    g_intent.lx=g_intent.ly=0;
     last_aim=(WorldPoint){-1,-1};Target_Update(roles[0]);CHECK(last_aim.x==-1);
 
     /* 原受击回调中途松键仍属于同一个在途动作，返回时仍可用实际伤害建锁。 */
@@ -211,6 +214,110 @@ static void pending_and_lifecycle(bool expansion)
     ptr(roles[0],expansion ? 0x3DE:0x3D2,NULL);Combat_Reset();Game_Release();
 }
 
+static WorldPoint expected_attack_facing;
+
+static int __cdecl attack_test_relation(void *role,void *enemy)
+{
+    CHECK(role==roles[0] && (enemy==roles[1] || enemy==roles[2]));
+    return 1;
+}
+
+static int __fastcall attack_submit_after_facing(void *self,void *unused,int opcode,int method,int x,int y)
+{
+    if(opcode==9 || opcode==10 || opcode==11)
+        CHECK(last_aim.x==expected_attack_facing.x && last_aim.y==expected_attack_facing.y);
+    return native_submit(self,unused,opcode,method,x,y);
+}
+
+static void attacks_face_nearest(bool expansion)
+{
+    for(int scenario=0;scenario<10;++scenario) {
+        Profile profile;configure(&profile,expansion);
+        bool rebuilt=scenario!=7;
+        test_target_setting=rebuilt;record_actions=true;
+        profile.relation=(uintptr_t)attack_test_relation;
+        profile.submit=(uintptr_t)attack_submit_after_facing;
+        Write32(roles[1],0x2C,6360);set_health(roles[1],100);
+        Write32(roles[2],0x2C,6496);Write32(roles[2],0x30,6496);set_health(roles[2],100);
+        Write32(roles[2],profile.interact_offset,0);
+        last_aim=(WorldPoint){-1,-1};
+        expected_attack_facing=(WorldPoint){6360,6400};
+        if(scenario==1 || scenario==2) {
+            /* 推杆指向较远的敌人，同时忽略杆背后更近的对象。 */
+            g_intent.ly=1;
+            expected_attack_facing=(WorldPoint){6496,6496};
+        }
+        if(scenario==2) {
+            Write32(roles[2],0x2C,6900);Write32(roles[2],0x30,6900);
+            expected_attack_facing=(WorldPoint){6491,6491};
+        }
+        if(scenario==3) {
+            /* 飞行技能也用分配到的攻击方向。 */
+            Write32(methods_data[1],0x8A,1);ptr(methods_data[1],0x8C,target_command);
+            Write32(target_command,8,2);Write32(target_command,12,74);Write32(effects_data[0],0x22,201);
+        }
+        if(scenario==4) {
+            /* 死亡敌人不参与最近目标竞争。 */
+            set_health(roles[1],0);expected_attack_facing=(WorldPoint){6496,6496};
+        }
+        if(scenario==9) {
+            /* 同一方向内有两只敌人时，选择相对更近的那只。 */
+            g_intent.ly=1;Write32(roles[1],0x2C,6432);Write32(roles[1],0x30,6432);
+            expected_attack_facing=(WorldPoint){6432,6432};
+        }
+        if(scenario==0 || scenario==1 || scenario==2 || scenario==4 || scenario==7 || scenario==9) {
+            g_intent.held=g_intent.pressed=KEY(PAD_X);Game_Update();
+        } else if(scenario==3) {
+            g_intent.layer=LAYER_SKILL;Combat_Request(222,ACTION_SKILL,false);Combat_Update(roles[0]);
+        } else if(scenario==5) {
+            g_intent.layer=LAYER_ITEM;Combat_Request(111,ACTION_THROW,false);Combat_Update(roles[0]);
+        } else if(scenario==8) {
+            g_intent.layer=LAYER_DUAL;Combat_Request(111,ACTION_ULTIMATE,false);Combat_Update(roles[0]);
+        } else {
+            /* 指定落点保留玩家选定的世界坐标，出手前仍先朝敌人转身。 */
+            WorldPoint point={6480,6400};Combat_RequestSkillPoint(111,false,&point);Combat_Update(roles[0]);
+        }
+        CHECK(releases==1);
+        if(rebuilt) {
+            CHECK(!Combat_Target() && last_opcode==10);
+            if(scenario==6)CHECK(arg2==6480 && arg3==6400);
+            else CHECK(arg2==expected_attack_facing.x && arg3==expected_attack_facing.y);
+        } else CHECK(last_opcode==11 && arg2==2);
+        Combat_Reset();Game_Release();
+    }
+}
+
+static void native_continuation(bool expansion)
+{
+    for(int scenario=0;scenario<3;++scenario) {
+        Profile profile;configure(&profile,expansion);
+        uint32_t history_gate=1;profile.history_gate=(uintptr_t)&history_gate;
+        test_target_setting=1;record_actions=true;
+        g_intent.held=g_intent.pressed=KEY(PAD_X);Game_Update();
+        if(scenario!=0)hit_enemy(runtime_data,100,90);
+        CHECK(Combat_Target()==(scenario!=0 ? 2u:0u));
+
+        /* 原版关历史门后结束旧实例。续段成功时安装新实例，但没有另一次手柄提交。 */
+        BYTE next_runtime[sizeof runtime_data];memcpy(next_runtime,runtime_data,sizeof next_runtime);
+        Write32(next_runtime,0x14,150);Write32(next_runtime,0x447,150);
+        history_gate=0;ptr(roles[0],profile.active_offset,NULL);Combat_End();
+        CHECK(!Combat_Target());
+        if(scenario!=2)ptr(roles[0],profile.active_offset,next_runtime);
+        history_gate=1;g_intent.held=g_intent.pressed=0;Target_SampleInput();
+        CHECK(Combat_Target()==(scenario==1 ? 2u:0u));
+
+        /* 旧实例的迟到命中不能重新建锁；失败的续段不能被下一次无关实例接走。 */
+        hit_enemy(runtime_data,90,80);
+        CHECK(Combat_Target()==(scenario==1 ? 2u:0u));
+        if(scenario==2)ptr(roles[0],profile.active_offset,next_runtime);
+        hit_enemy(next_runtime,80,70);
+        CHECK(Combat_Target()==(scenario!=2 ? 2u:0u) && releases==1);
+        ptr(roles[0],profile.active_offset,NULL);Combat_End();
+        CHECK(!Combat_Target());
+        Combat_Reset();Game_Release();
+    }
+}
+
 static void combo_after_crossing(bool expansion)
 {
     for(int directional=0;directional<2;++directional) {
@@ -230,6 +337,8 @@ static void combo_after_crossing(bool expansion)
         Write32(roles[0],0x2C,6500);Target_Update(roles[0]);CHECK(last_aim.x==6464);
         Write32(roles[0],0x14B,4);
         ptr(roles[0],profile.active_offset,NULL);Combat_End();
+        /* 没有范围内的敌人，才分别走当前朝向和定向瞄准的后备规则。 */
+        Write32(roles[1],0x2C,6000);
         g_intent.pressed=0;Game_Update();
 
         /* 同一套组的近战续接应朝左。定向招式仍采用玩家保存的向右输入。 */
@@ -244,6 +353,8 @@ int main(void)
     ring_visual_regression(false);ring_visual_regression(true);
     pending_and_lifecycle(false);pending_and_lifecycle(true);
     rebuilt_policy(false);rebuilt_policy(true);native_isolation(false);native_isolation(true);
+    native_continuation(false);native_continuation(true);
+    attacks_face_nearest(false);attacks_face_nearest(true);
     combo_after_crossing(false);combo_after_crossing(true);
     printf("命中建锁、松键保留、收招与中断、迟到弹道、近战转身、定向技能和原生隔离通过：%u项\n",checks);
     return 0;

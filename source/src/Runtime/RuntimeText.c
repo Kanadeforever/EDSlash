@@ -407,7 +407,7 @@ const char RuntimeText_Config_OffsetLabel[] = "Offset设置";
 const char RuntimeText_Config_OffsetDescription[] = "原版遵循游戏原有的预设连招顺序与归零规则。闪避保留在成功闪避期间冻结预设进度及已建立的蓄力、手动续接阶段计时，闪避本身不增加蓄力。正常结束后继续原阶段与剩余窗口，并应用下方的闪避续招宽限；预设普通停手仍按原规则归零，不保留命中连击数，也不跳过招式资格。默认闪避保留。";
 const char *const RuntimeText_OffsetValues[2] = {"原版","闪避保留"};
 const char RuntimeText_Config_TargetModeLabel[] = "锁定模式";
-const char RuntimeText_Config_TargetModeDescription[] = "原版使用游戏原生目标与鼠标落点规则。重编不主动搜敌，命中并造成实际伤害后，在本次动作期间保持目标。松开攻击键后继续保持，动作结束或被取消时脱锁；完全格挡和零伤害不建锁。近战越过敌人时转身，定向与落点技能保持玩家方向，明确输入新方向时可改向，移动不自动追身。默认重编。";
+const char RuntimeText_Config_TargetModeDescription[] = "手柄进攻时先朝向附近最近的敌人。推杆时只选杆方向内的敌人，找不到就沿杆方向出招。原版档使用原生锁定规则。重编档在实际伤害命中后保留目标，直到整招结束或被取消。指定落点继续使用玩家选定的坐标。默认重编。";
 const char *const RuntimeText_TargetModeValues[2] = {"原版","重编"};
 
 const char RuntimeText_Config_RunModeLabel[] = "跑步触发方式";

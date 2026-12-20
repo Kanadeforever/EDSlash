@@ -23,6 +23,7 @@ typedef struct {
     uintptr_t lookup, skill_eligibility, role_method, method_usable, method_distance;
     uintptr_t method_range; /* 原Runtime有效距离档getter，每档64世界单位；不是裸距离。 */
     uintptr_t facing_point, facing_direction, direction8, history_call, history_record;
+    uintptr_t history_gate; /* 原版在同栈安装自动续段期间关闭手动历史记录。 */
     uintptr_t retry_call;
     uintptr_t end_call,end_record;
     uintptr_t history_clear;

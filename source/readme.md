@@ -122,6 +122,6 @@ Actions在下载前使用官方actions/cache/restore@v6恢复runner.temp/edslash
 
 test_release_dependencies.py八项测试含超时后成功、四次耗尽无缓存、临时HTTP与404、错误摘要、缓存免网络、提交失败清理以及原嵌套ZIP／路径拒绝。固定六文件实际下载及二次缓存复用已在本机通过；不能据此声称GitHub runner实际网络和远程工作流已通过。推送修复后触发新运行，旧运行Re-run仍使用旧提交。
 
-锁定模式位于一般页，对应controller.combat.targeting，original为原版，rebuilt为基础重编，默认rebuilt。重编不主动搜敌，实际伤害命中后在当前动作期间保持目标。松键后继续保持，收招或取消时脱锁，近战转身、定向动作独立方向，不自动追身。详细接线、首版伤害命中边界及实机清单见docs/文档/手柄锁定与瞄准说明.md。
+锁定模式位于一般页，对应controller.combat.targeting，original为原版，rebuilt为基础重编，默认rebuilt。两档手柄进攻都会先朝向附近最近敌人，推杆时只在指定方向内选。重编在实际伤害命中后保持目标，整招结束或取消时脱锁，不自动追身。详细接线、首版伤害命中边界及实机清单见docs/文档/手柄锁定与瞄准说明.md。
 
 技能阶段回归test_skill_session覆盖RT/Y同义确认和Offset冻结。界面回归默认只检查内存像素，不写图片；明确设置EDSLASH_EXPORT_UI_IMAGES=1时仅导出系统临时目录。全部职业技能资源核对工具及说明在tools/controller，工具只读本体和外传mb.fol，不依赖.workspace。

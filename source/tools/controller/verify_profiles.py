@@ -215,6 +215,11 @@ def verify_baselines(data):
         assert pe.read(effect_load,5)==b'\xb9'+struct.pack('<I',addresses['effects'])
         # 两作创建通知都从ESI+6F取方向，因此桥可显式携带真实Runtime，而非事后猜活动指针。
         assert pe.read(addresses['history_call']-0x13,3)==b'\x8b\x46\x6f'
+        # 读入的门必须与两条自动续段路径写入的同一地址一致。
+        history_flag = struct.pack('<I', addresses['history_gate'])
+        assert pe.read(addresses['history_call']-0x39, 9) == b'\xa1'+history_flag+b'\x85\xc0\x74\x35'
+        writes = (0x41A2DC,0x46B65D) if profile['tag']=='DaoJian' else (0x4227EB,0x4794CC)
+        assert all(pe.read(addr,10)==b'\xc7\x05'+history_flag+b'\0'*4 for addr in writes)
         assert pe.read(profile['addresses']['resolver_call'], 5).hex() == profile['call_bytes']
         # 把调用点真正解码回目标，而不是只核对一串由同一数据源复制的字节。
         call = pe.read(profile['addresses']['resolver_call'], 5)
